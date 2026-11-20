@@ -7,6 +7,8 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -210,6 +212,7 @@ import dev.eclipse.ssh.presentation.files.FilesExplorerController
 import dev.eclipse.ssh.presentation.files.LOCAL_SESSION_ID
 import dev.eclipse.ssh.presentation.files.ellipsizeCrumbs
 import dev.eclipse.ssh.presentation.linux.LinuxUserspaceController
+import dev.eclipse.ssh.presentation.linux.holdsProcess
 import dev.eclipse.ssh.presentation.linux.LinuxUserspaceUiState
 import dev.eclipse.ssh.presentation.transfersForDisplay
 import dev.eclipse.ssh.security.BiometricUnlocker
@@ -613,6 +616,22 @@ private fun EclipseWorkspace(
                 }
             }
         }
+
+    // Battery-optimization exemption. The app holds a foreground service for the Linux userspace,
+    // but a foreground service alone does not survive Doze (CPU suspended between maintenance
+    // windows) or the OEM "battery optimization" / auto-start managers (Xiaomi, Huawei, Samsung)
+    // that kill background services outright. REQUEST_IGNORE_BATTERY_OPTIMIZATIONS is the system
+    // flow that puts the app on the exemption list, and this launcher drives it from a contextual
+    // dialog — not on first launch, but when the userspace actually enters a state that holds the
+    // process (Running, Installing), so the ask is attached to the work it protects.
+    val batteryExemptionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+            // The result code is not meaningful for this intent: the system either showed the
+            // prompt (and the user decided) or returned because the app was already exempt. Either
+            // way the dialog state below is cleared so the prompt cannot re-loop.
+            batteryExemptionAsked = false
+        }
+    var batteryExemptionAsked by rememberSaveable { mutableStateOf(false) }
     // Ask once, and only when the permission is actually missing: launching the request
     // unconditionally re-prompted on every rotation and on API < 33 asked for a permission
     // that does not exist there.
@@ -626,6 +645,51 @@ private fun EclipseWorkspace(
             notificationsRequested = true
             notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+    }
+
+    // Battery-optimization exemption, asked contextually rather than on first launch. The userspace
+    // holds a foreground service while it is Running or Installing, but a foreground service alone
+    // does not survive Doze (CPU suspended between maintenance windows) or OEM "battery
+    // optimization" managers that kill background services outright. The exemption prompt is the
+    // system flow that puts the app on the do-not-kill list, and it is asked for here only once the
+    // userspace is actually in a state that holds the process — so the ask is attached to the work it
+    // protects, not a cold-open demand the user has no context for.
+    val linuxUi by viewModel.linuxUserspace.uiState.collectAsStateWithLifecycle()
+    LaunchedEffect(linuxUi.state) {
+        val holdsProcess = linuxUi.state?.holdsProcess() == true
+        if (!holdsProcess || batteryExemptionAsked) return@LaunchedEffect
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return@LaunchedEffect
+        // isIgnoringBatteryOptimizations is the documented "is this app exempt" check; the inverse
+        // (PowerManager.isInteractive) is not relevant — the exemption is about background CPU, not
+        // about the screen being on right now.
+        if (pm.isIgnoringBatteryOptimizations(context.packageName)) return@LaunchedEffect
+        batteryExemptionAsked = true
+        val intent =
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+        runCatching { batteryExemptionLauncher.launch(intent) }
+    }
+    if (batteryExemptionAsked) {
+        AlertDialog(
+            onDismissRequest = { batteryExemptionAsked = false },
+            title = { Text(context.getString(R.string.battery_exempt_title)) },
+            text = { Text(context.getString(R.string.battery_exempt_body)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    val intent =
+                        Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                            data = Uri.parse("package:${context.packageName}")
+                        }
+                    runCatching { batteryExemptionLauncher.launch(intent) }
+                }) { Text(context.getString(R.string.battery_exempt_action)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { batteryExemptionAsked = false }) {
+                    Text(context.getString(R.string.battery_exempt_dismiss))
+                }
+            },
+        )
     }
     // Surfaces the ViewModel's error/status reports; without a host these were collected
     // by nothing and the user saw silence when an import or a transfer failed.

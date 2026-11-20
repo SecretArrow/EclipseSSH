@@ -14,6 +14,14 @@
     <string name="channel_alerts_desc">Disconnects, host key changes and failed transfers</string>
     <string name="channel_linux">Local Linux</string>
     <string name="channel_linux_desc">The local Linux environment and its terminals</string>
+    <string name="channel_terminal">Terminal commands</string>
+    <string name="channel_terminal_desc">Alerts when an armed terminal command finishes</string>
+
+    <!-- Battery-optimization exemption (so Linux keeps running when the app is backgrounded) -->
+    <string name="battery_exempt_title">Let Eclipse SSH run in the background</string>
+    <string name="battery_exempt_body">Android pauses apps it considers "optimized" once the screen is off, which stops any Linux terminal, install or download mid-flight. Exempting Eclipse SSH from battery optimization keeps your sessions and the local Linux environment alive in the background.</string>
+    <string name="battery_exempt_action">Exempt</string>
+    <string name="battery_exempt_dismiss">Not now</string>
 
     <!-- Notification content -->
     <string name="notif_action_disconnect">Disconnect all</string>

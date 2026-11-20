@@ -1,7 +1,6 @@
 package dev.eclipse.ssh.background
 
 import android.Manifest
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
@@ -25,27 +24,6 @@ class TransferNotifier
     ) {
         private val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
 
-        init {
-            // Only the terminal channel is built here. The transfer channel lives in
-            // [NotificationChannels], because there used to be two of them: this class registered
-            // "transfer_results" for the completion notices while [NotificationChannels] registered
-            // "transfer_progress" for the same subject, so a user who muted one in the system settings
-            // still got the other, and the app's own transfer switch lived in a screen that could not
-            // show both. One id, one place to mute it.
-            runCatching {
-                // A channel of its own, not the transfers one: "your command finished" is a different
-                // kind of event from a transfer's result, and a user who mutes transfers should not lose
-                // terminal notifications with them (or vice versa).
-                notificationManager.createNotificationChannel(
-                    NotificationChannel(
-                        CHANNEL_TERMINAL,
-                        "Terminal commands",
-                        NotificationManager.IMPORTANCE_DEFAULT,
-                    ),
-                )
-            }
-        }
-
         fun notifyComplete(item: TransferItem) {
             notify(item, "Transfer complete", "${item.direction.label} finished: ${item.name}")
         }
@@ -67,13 +45,13 @@ class TransferNotifier
             val openIntent =
                 PendingIntent.getActivity(
                     context,
-                    0,
+                    REQUEST_TERMINAL_DONE,
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
             val notification =
                 NotificationCompat
-                    .Builder(context, CHANNEL_TERMINAL)
+                    .Builder(context, NotificationChannels.TERMINAL)
                     .setSmallIcon(R.drawable.ic_launcher_foreground)
                     .setContentTitle("Terminal: $hostName")
                     .setContentText("Command finished")
@@ -96,7 +74,7 @@ class TransferNotifier
             val openIntent =
                 PendingIntent.getActivity(
                     context,
-                    0,
+                    REQUEST_TRANSFER_RESULT,
                     Intent(context, MainActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                 )
@@ -120,10 +98,13 @@ class TransferNotifier
 
         companion object {
             /**
-             * Terminal notifications only — see the [init] block for why the transfer channel is not
-             * declared here. The former `CHANNEL_TRANSFERS = "transfer_results"` id is gone with it; the
-             * surviving one is [NotificationChannels.TRANSFERS].
+             * Distinct PendingIntent request codes for the two posters in this class. The previous
+             * build used bare `0` for both, which — combined with `FLAG_UPDATE_CURRENT` and the same
+             * `MainActivity` component — collapsed them to one PendingIntent identity across the app
+             * (the Linux promotion alert also used `0`). Distinct codes keep the identities apart so
+             * the last-built extras no longer silently win for whichever poster ran second.
              */
-            const val CHANNEL_TERMINAL = "terminal_events"
+            private const val REQUEST_TERMINAL_DONE = 20
+            private const val REQUEST_TRANSFER_RESULT = 21
         }
     }

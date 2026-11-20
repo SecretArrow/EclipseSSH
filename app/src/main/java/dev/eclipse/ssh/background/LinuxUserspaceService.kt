@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.PowerManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.lifecycle.LifecycleService
@@ -61,6 +63,22 @@ class LinuxUserspaceService : LifecycleService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
+    /**
+     * The CPU lock this service holds for the whole time it is foreground. Unlike the session
+     * service's lock (which is keyed to live SSH sessions and the app being invisible), the
+     * userspace's whole reason to exist here is keeping proot children alive in the background:
+     * an idle `apt install`, a long build, a download — work that does nothing visible but must
+     * not stall when the screen goes off. Under Doze, even a foreground `dataSync` service can
+     * have its process's CPU suspended between maintenance windows; a `PARTIAL_WAKE_LOCK` is the
+     * only thing that keeps the CPU running for a process the user is not looking at.
+     *
+     * Re-acquired on a timeout rather than held indefinitely: a timed lock releases itself if the
+     * process dies or this code forgets to refresh it, which is the safety a permanent acquire
+     * would not have. Refreshed on every state change below, so an install that takes an hour
+     * re-arms the lock for the next window before the previous one expires.
+     */
+    private var userspaceWakeLock: PowerManager.WakeLock? = null
+
     override fun onCreate() {
         super.onCreate()
         val graph = linuxUserspace.graph
@@ -75,6 +93,7 @@ class LinuxUserspaceService : LifecycleService() {
             stopSelf()
             return
         }
+        acquireWakeLock()
         serviceScope.launch {
             // Every live source of the notification's text, plus the state rule that ends this
             // service. Session count is in the body because it is the number the user's Stop
@@ -88,6 +107,10 @@ class LinuxUserspaceService : LifecycleService() {
                     stopSelf()
                     return@collect
                 }
+                // Refresh the wake lock on every state change: an install that runs an hour needs
+                // the lock re-armed before the previous timed window lapses, and a transition to
+                // Running (the settled state) is the moment to confirm the hold is still wanted.
+                refreshWakeLock()
                 updateNotification(state, count, graph.distro)
             }
         }
@@ -131,8 +154,20 @@ class LinuxUserspaceService : LifecycleService() {
      * type; either failure must not take the process down (EclipseSessionService's posture). A
      * failure also tells the controller the hold is gone, so its binding rule asks again on the
      * next foreground transition instead of remembering a promotion that died here.
+     *
+     * [type] defaults to `dataSync` (the budgeted six-hour type the session service also uses,
+     * since the two share one budget). [onTimeout] re-calls this with `specialUse` — which has no
+     * budget — to keep the userspace foreground past the six-hour cap, mirroring the session
+     * service's own recovery.
      */
-    private fun promote(graph: LinuxUserspaceGraph): Boolean =
+    private fun promote(
+        graph: LinuxUserspaceGraph,
+        type: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        } else {
+            0
+        },
+    ): Boolean =
         runCatching {
             ServiceCompat.startForeground(
                 this,
@@ -142,11 +177,7 @@ class LinuxUserspaceService : LifecycleService() {
                     sessionCount = graph.processes.sessionCount.value,
                     distro = graph.distro,
                 ),
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-                } else {
-                    0
-                },
+                type,
             )
         }.isSuccess.also { promoted ->
             if (!promoted) {
@@ -172,6 +203,23 @@ class LinuxUserspaceService : LifecycleService() {
         startId: Int,
         fgsType: Int,
     ) {
+        // First answer: change type, do not stop — the same recovery the session service uses. The
+        // budget that just ran out belongs to `dataSync`, and the userspace the user is keeping
+        // open (a long install, a session they mean to come back to) is exactly the case `specialUse`
+        // exists for. `specialUse` has no budget, so re-promoting resets the clock the platform was
+        // counting down rather than dropping the process out of foreground importance — which, with
+        // no PID persistence and (under Doze) no keep-alive, would be the loss of every proot shell.
+        val graph = linuxUserspace.graph
+        if (graph == null) {
+            stopSelf(startId)
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+            promote(graph, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        ) {
+            Log.i(TAG, "dataSync budget exhausted; re-promoted Linux userspace as specialUse")
+            return
+        }
         // Tell the binding rule first, before anything else can go wrong in the teardown: after
         // this service dies nothing else knows the hold is gone, and the rule must ask again on
         // the next foreground transition rather than trust its last promotion forever.
@@ -201,6 +249,13 @@ class LinuxUserspaceService : LifecycleService() {
     }
 
     override fun onDestroy() {
+        // The mirror of the session service's teardown: if the system recycles this service
+        // without going through onTimeout (a low-memory reclaim, or a task removal despite
+        // stopWithTask=false), the ongoing ID_LINUX notification would otherwise be left
+        // posted with no service behind it. stopForeground(REMOVE) retires it explicitly so
+        // the notification cannot outlive the service that owned it.
+        runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
+        releaseWakeLock()
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -232,6 +287,8 @@ class LinuxUserspaceService : LifecycleService() {
                 .setContentText(notificationBody(state, sessionCount, distro))
                 .setContentIntent(openIntent)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .addAction(0, getString(R.string.notif_linux_action_open), openIntent)
         if (state !is LinuxUserspaceState.Installing) {
@@ -311,9 +368,49 @@ class LinuxUserspaceService : LifecycleService() {
         }
     }
 
+    /**
+     * Acquires (or re-acquires) the partial wake lock that keeps the CPU running for the proot
+     * children while the screen is off. See [userspaceWakeLock]'s KDoc for why this service holds
+     * one at all — the session service's lock is keyed to SSH sessions and the app being invisible,
+     * so a pure-local Linux terminal with no SSH session would otherwise get no CPU keep-alive.
+     *
+     * Timed, not indefinite: the timeout is long enough that the per-state-change refresh in
+     * [onCreate]'s collector re-arms it well before it lapses, and short enough that a process
+     * crash or a forgotten release cannot hold the CPU awake for hours.
+     */
+    private fun acquireWakeLock() {
+        val lock =
+            userspaceWakeLock ?: runCatching {
+                (getSystemService(Context.POWER_SERVICE) as PowerManager)
+                    .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG)
+                    .apply { setReferenceCounted(false) }
+            }.getOrNull()?.also { userspaceWakeLock = it } ?: return
+        runCatching { if (!lock.isHeld) lock.acquire(WAKE_LOCK_TIMEOUT_MS) }
+    }
+
+    /**
+     * Re-arms the timed lock if it has lapsed but the service is still foreground. The collector in
+     * [onCreate] calls this on every state change; an install that runs an hour re-acquires here
+     * before the previous window expires.
+     */
+    private fun refreshWakeLock() {
+        val lock = userspaceWakeLock ?: return
+        runCatching {
+            if (!lock.isHeld) lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = userspaceWakeLock ?: return
+        runCatching { if (lock.isHeld) lock.release() }
+        userspaceWakeLock = null
+    }
+
     companion object {
         /** The notification's Stop button — the one-stop gesture this service exists to offer. */
         const val ACTION_STOP = "dev.eclipse.ssh.background.LinuxUserspaceService.STOP"
+
+        private const val TAG = "LinuxUserspaceService"
 
         // This service's own PendingIntent codes. They were bare 0 and 1, which collided on paper
         // with every other class that also picked 0 or 1; the values themselves are not what keeps
@@ -330,5 +427,9 @@ class LinuxUserspaceService : LifecycleService() {
          * silently become the first.
          */
         private const val REQUEST_TIMEOUT_OPEN = 12
+
+        /** The wake lock tag (visible in `adb shell dumpsys power`) and its timed window. */
+        private const val WAKE_LOCK_TAG = "EclipseSSH:LinuxUserspace"
+        private const val WAKE_LOCK_TIMEOUT_MS = 60 * 60_000L
     }
 }
