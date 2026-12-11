@@ -60,45 +60,59 @@ class DistroCardGridRobolectricTest {
      * dropdown had).
      */
     private fun injectDefaultGraph() {
-        val distro = TestTarballs.fixtureDistro(
-            "https://fixtures.invalid/rootfs.tar.gz",
-            TestTarballs.sha256(FIXTURE),
-        )
+        val distro =
+            TestTarballs.fixtureDistro(
+                "https://fixtures.invalid/rootfs.tar.gz",
+                TestTarballs.sha256(FIXTURE),
+            )
         val rootDir = Files.createTempDirectory("distro-grid").toFile().apply { deleteOnExit() }
         val spawner = ScriptedPtySpawner()
         val runtime = ProotRuntime(rootDir, fakeNativeLibraryDir(), spawner)
         val diagnostics = UserspaceDiagnostics()
-        val installer = RootfsInstaller(
-            rootDir,
-            distro,
-            downloader = { _, target, _, _, onChunk ->
-                TestTarballs.serving(FIXTURE).download(
-                    "https://fixtures.invalid/rootfs.tar.gz", target, 0L, { false }, onChunk,
-                )
-            },
-            diagnostics = diagnostics,
-        )
-        val distribution = UbuntuDistributionManager(
-            distro,
-            runtime,
-            appUid = 10150,
-            appGid = 10150,
-            diagnostics = diagnostics,
-        )
-        val manager = LinuxUserspaceManager(
-            rootDir,
-            distro,
-            runtime,
-            installer,
-            distribution,
-            LinuxProcessManager(),
-            LinuxWorkspaceManager(runtime),
-            File(rootDir.parentFile, "${rootDir.name}-workspace-backup.tar.gz"),
-        )
-        val graph = LinuxUserspaceGraph(
-            distro, runtime, installer, distribution,
-            LinuxProcessManager(), LinuxWorkspaceManager(runtime), manager,
-        )
+        val installer =
+            RootfsInstaller(
+                rootDir,
+                distro,
+                downloader = { _, target, _, _, onChunk ->
+                    TestTarballs.serving(FIXTURE).download(
+                        "https://fixtures.invalid/rootfs.tar.gz",
+                        target,
+                        0L,
+                        { false },
+                        onChunk,
+                    )
+                },
+                diagnostics = diagnostics,
+            )
+        val distribution =
+            UbuntuDistributionManager(
+                distro,
+                runtime,
+                appUid = 10150,
+                appGid = 10150,
+                diagnostics = diagnostics,
+            )
+        val manager =
+            LinuxUserspaceManager(
+                rootDir,
+                distro,
+                runtime,
+                installer,
+                distribution,
+                LinuxProcessManager(),
+                LinuxWorkspaceManager(runtime),
+                File(rootDir.parentFile, "${rootDir.name}-workspace-backup.tar.gz"),
+            )
+        val graph =
+            LinuxUserspaceGraph(
+                distro,
+                runtime,
+                installer,
+                distribution,
+                LinuxProcessManager(),
+                LinuxWorkspaceManager(runtime),
+                manager,
+            )
         // The provider's test seam — the same one the controller's tests use, for the same
         // reason: the real build needs nativeLibraryDir, which Robolectric cannot provide.
         tryInject(graph)
@@ -142,10 +156,11 @@ class DistroCardGridRobolectricTest {
         // The card carries its one-line kind, not just the name — the sentence is the reason a
         // user can pick between LTS series without knowing the release calendar.
         val catalog = LinuxDistroCatalog.versionsFor(listOf("arm64-v8a"))
-        val tagline = when (catalog.first().release) {
-            "questing" -> "Newest interim — nine months of updates"
-            else -> "Stable, five years of updates"
-        }
+        val tagline =
+            when (catalog.first().release) {
+                "questing" -> "Newest interim — nine months of updates"
+                else -> "Stable, five years of updates"
+            }
         compose.onNodeWithText(tagline).assertIsDisplayed()
     }
 

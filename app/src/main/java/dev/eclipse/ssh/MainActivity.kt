@@ -212,8 +212,8 @@ import dev.eclipse.ssh.presentation.files.FilesExplorerController
 import dev.eclipse.ssh.presentation.files.LOCAL_SESSION_ID
 import dev.eclipse.ssh.presentation.files.ellipsizeCrumbs
 import dev.eclipse.ssh.presentation.linux.LinuxUserspaceController
-import dev.eclipse.ssh.presentation.linux.holdsProcess
 import dev.eclipse.ssh.presentation.linux.LinuxUserspaceUiState
+import dev.eclipse.ssh.presentation.linux.holdsProcess
 import dev.eclipse.ssh.presentation.transfersForDisplay
 import dev.eclipse.ssh.security.BiometricUnlocker
 import dev.eclipse.ssh.security.SecureClipboard

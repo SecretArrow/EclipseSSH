@@ -16,7 +16,6 @@ import org.junit.Test
  * which is also the order the chooser surfaces them in.
  */
 class DistroPresentationTest {
-
     /** The first Ubuntu LTS this device's ABI resolves to — the default a tap-through lands on. */
     private val ubuntu =
         LinuxDistroCatalog.versionsFor(listOf("arm64-v8a")).first()

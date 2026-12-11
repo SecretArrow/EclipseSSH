@@ -162,11 +162,12 @@ class LinuxUserspaceService : LifecycleService() {
      */
     private fun promote(
         graph: LinuxUserspaceGraph,
-        type: Int = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        } else {
-            0
-        },
+        type: Int =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            } else {
+                0
+            },
     ): Boolean =
         runCatching {
             ServiceCompat.startForeground(

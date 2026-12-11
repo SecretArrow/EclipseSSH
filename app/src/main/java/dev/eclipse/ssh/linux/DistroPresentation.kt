@@ -15,7 +15,6 @@ package dev.eclipse.ssh.linux
  * does not (0 means "unknown", and a gate that skips rather than guesses is the model to copy).
  */
 object DistroPresentation {
-
     /** The card's family tag: two words the screen reader hears before the version. */
     fun familyTag(distro: LinuxDistro): String =
         when (distro.family) {
@@ -37,9 +36,13 @@ object DistroPresentation {
                 if (distro.release == "questing") "Newest interim — nine months of updates" else "Stable, five years of updates"
             DistroFamily.ALPINE -> "Lightweight — small and fast"
             DistroFamily.DEBIAN ->
-                if (distro.release == "apricot") "Desktop-focused Debian derivative"
-                else if (distro.release == "nabia") "Fully-free Debian derivative"
-                else "The stable base other distros build on"
+                if (distro.release == "apricot") {
+                    "Desktop-focused Debian derivative"
+                } else if (distro.release == "nabia") {
+                    "Fully-free Debian derivative"
+                } else {
+                    "The stable base other distros build on"
+                }
         }
 
     /**
@@ -54,6 +57,5 @@ object DistroPresentation {
     }
 
     /** The pair the cards stack under the name: the family tag and the size, when it is known. */
-    fun cardFacts(distro: LinuxDistro): String =
-        listOfNotNull(familyTag(distro), downloadSizeLabel(distro)).joinToString(" · ")
+    fun cardFacts(distro: LinuxDistro): String = listOfNotNull(familyTag(distro), downloadSizeLabel(distro)).joinToString(" · ")
 }

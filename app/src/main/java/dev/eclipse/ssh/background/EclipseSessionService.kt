@@ -143,6 +143,7 @@ class EclipseSessionService : LifecycleService() {
     private var sessionText = ""
     private var transferCount = 0
     private var transferPercent = 0
+
     /**
      * Whether the last transfers snapshot contained a `COMPLETE` item — the signal the progress bar
      * should show 100% on its way out, since a completed transfer drops out of the running average
