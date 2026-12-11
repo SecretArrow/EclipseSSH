@@ -624,14 +624,14 @@ private fun EclipseWorkspace(
     // flow that puts the app on the exemption list, and this launcher drives it from a contextual
     // dialog — not on first launch, but when the userspace actually enters a state that holds the
     // process (Running, Installing), so the ask is attached to the work it protects.
+    var batteryExemptionAsked by rememberSaveable { mutableStateOf(false) }
     val batteryExemptionLauncher =
         rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
             // The result code is not meaningful for this intent: the system either showed the
             // prompt (and the user decided) or returned because the app was already exempt. Either
-            // way the dialog state below is cleared so the prompt cannot re-loop.
+            // way the dialog state above is cleared so the prompt cannot re-loop.
             batteryExemptionAsked = false
         }
-    var batteryExemptionAsked by rememberSaveable { mutableStateOf(false) }
     // Ask once, and only when the permission is actually missing: launching the request
     // unconditionally re-prompted on every rotation and on API < 33 asked for a permission
     // that does not exist there.

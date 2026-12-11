@@ -370,20 +370,7 @@ class UbuntuActivity : SettingsDestinationActivity() {
                         } else {
                             "Not installed · real bash, apt and git, on the device"
                         },
-                    ) {
-                        // The version chooser lives here and only here: once anything is on disk the
-                        // installed version is the only relevant one (Repair and Start operate on it), so
-                        // the dropdown disappears with the Not Installed state that gave it a choice to
-                        // make. Selecting swaps the graph, and the Install dialog below names whatever
-                        // the dropdown left selected.
-                        SettingDropdown(
-                            label = "Linux distribution",
-                            options = ui.availableVersions,
-                            selected = distro,
-                            optionLabel = { it.displayName },
-                            onSelect = { linuxUserspace.selectDistro(it.id) },
-                        )
-                    }
+                    ) { }
                 is LinuxUserspaceState.Stopped ->
                     SettingRow(
                         Icons.Default.Terminal,
@@ -433,6 +420,23 @@ class UbuntuActivity : SettingsDestinationActivity() {
                 ) {
                     TextButton(onClick = { linuxUserspace.refreshHealth() }) { Text("Verify") }
                 }
+            }
+
+            // The chooser the install screen opens on: one card per distribution this device can
+            // run, the selected one highlighted, a tap selecting it for the Install button below —
+            // the same selectDistro the dropdown used to carry, drawn as the choice it always was.
+            // The grid lives here rather than inside the state row above because it is the
+            // screen's own question ("which one?"), not a property of the state's row; and only
+            // while nothing is installed, because once anything is on disk the installed version
+            // is the only relevant one (Repair and Start operate on it) — the same lifecycle the
+            // dropdown had.
+            if (state is LinuxUserspaceState.NotInstalled && ui.availableVersions.isNotEmpty()) {
+                DistroCardGrid(
+                    distros = ui.availableVersions,
+                    selected = distro,
+                    onSelect = { linuxUserspace.selectDistro(it.id) },
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
             }
 
             // One predicate for every control below, because a transfer writes the same tree the
@@ -651,11 +655,11 @@ class UbuntuActivity : SettingsDestinationActivity() {
                         Text(
                             "A verified ${distroTitle(ui)} root filesystem (~30 MB) is downloaded and " +
                                 "its base packages — bash, apt, git, curl, wget and an SSH client — " +
-                                "are installed through apt itself, which needs a few hundred MB over " +
-                                "your network. Anything else you want is one apt-get install away in " +
-                                "the terminal, or tick it below and this install adds it for you. " +
-                                "Inside it you are root over your own files and nothing else, and the " +
-                                "workspace survives Stop and Restart." +
+                                "are installed through the distribution's own package manager, which " +
+                                "needs a few hundred MB over your network. Anything else you want is " +
+                                "one install command away in the terminal, or tick it below and this " +
+                                "install adds it for you. Inside it you are root over your own files " +
+                                "and nothing else, and the workspace survives Stop and Restart." +
                                 if (ui.hasPendingWorkspaceBackup) {
                                     " Your saved workspace is restored after the install."
                                 } else {
