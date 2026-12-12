@@ -143,6 +143,13 @@ class EclipseSessionService : LifecycleService() {
     private var sessionText = ""
     private var transferCount = 0
     private var transferPercent = 0
+
+    /**
+     * Whether the last transfers snapshot contained a `COMPLETE` item — the signal the progress bar
+     * should show 100% on its way out, since a completed transfer drops out of the running average
+     * the moment its status flips. See the collector in [onCreate].
+     */
+    private var transfersCompleted = false
     private var reconnectAttempts = 0
     private lateinit var connectivityManager: ConnectivityManager
 
@@ -346,7 +353,18 @@ class EclipseSessionService : LifecycleService() {
             transferRepository.transfers.collect { transfers ->
                 val running = transfers.filter { it.status == TransferStatus.RUNNING }
                 transferCount = running.size
-                transferPercent = if (running.isEmpty()) 0 else (running.map { it.progress }.average() * 100).toInt().coerceIn(0, 100)
+                // A transfer that just completed drops out of `running`, so the old average-based
+                // percent disappeared the frame the status flipped to COMPLETE — the progress bar
+                // never showed 100%. When the last running transfer finishes (running empties but a
+                // terminal transfer is still in the batch), show 100% for this one update so the
+                // bar completes visibly rather than vanishing mid-flight.
+                transfersCompleted = transfers.any { it.status == TransferStatus.COMPLETE }
+                transferPercent =
+                    when {
+                        running.isNotEmpty() -> (running.map { it.progress }.average() * 100).toInt().coerceIn(0, 100)
+                        transfersCompleted -> 100
+                        else -> 0
+                    }
                 refreshNotification()
             }
         }
@@ -698,9 +716,12 @@ class EclipseSessionService : LifecycleService() {
     private fun refreshNotification() {
         val transfer = if (transferCount > 0) "$transferCount transfer(s) · $transferPercent%" else ""
         val text = listOf(sessionText, transfer).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { getString(R.string.app_name) }
+        // Show the progress bar while transfers run, or for the one frame a transfer flashes to
+        // COMPLETE so the bar visibly reaches 100% instead of disappearing mid-flight.
+        val showProgress = transferCount > 0 || transfersCompleted
         runCatching {
             (getSystemService(NOTIFICATION_SERVICE) as NotificationManager)
-                .notify(NOTIFICATION_ID, buildNotification(text, transferCount > 0, transferPercent))
+                .notify(NOTIFICATION_ID, buildNotification(text, showProgress, transferPercent))
         }
     }
 
@@ -738,6 +759,8 @@ class EclipseSessionService : LifecycleService() {
                 .setContentText(text)
                 .setContentIntent(openIntent)
                 .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
                 .setCategory(NotificationCompat.CATEGORY_SERVICE)
                 .addAction(0, getString(R.string.notif_action_reconnect), refreshIntent)
                 .addAction(0, getString(R.string.notif_action_disconnect), stopIntent)

@@ -140,7 +140,15 @@ jobs:
         # config in app/build.gradle.kts builds a host .so from termlib's C++/C source, which
         # links against glibc and has no Android dependency. termlib is a sibling repo
         # (connectbot/termlib), cloned here so the build can find it at ../termlib.
-        run: git clone --depth 1 https://github.com/connectbot/termlib.git ../termlib
+        #
+        # Pinned, not master: the JVM-side Kotlin classes come from the termlib 0.3.15 AAR
+        # (gradle/libs.versions.toml), and the host .so must be built from the same API era.
+        # Upstream master changed pushScrollbackLine's JNI signature (wordCount: Int), which
+        # made the load-time GetMethodID fail with NoSuchMethodError and took 41 terminal
+        # tests down with it. Bump the pin together with the AAR version when upgrading.
+        run: |
+          git clone --filter=blob:none https://github.com/connectbot/termlib.git ../termlib
+          git -C ../termlib checkout e777be1df1c98c0e01af77787b9a83060c3e6c2d
       - name: Run unit tests
         # The native :freerdp/:linux builds are excluded for the same reason
         # the assemble job excludes them: Robolectric tests run on the JVM

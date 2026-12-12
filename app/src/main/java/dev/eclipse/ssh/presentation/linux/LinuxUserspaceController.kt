@@ -15,6 +15,7 @@ import dev.eclipse.ssh.MainActivity
 import dev.eclipse.ssh.R
 import dev.eclipse.ssh.background.LinuxUserspaceService
 import dev.eclipse.ssh.background.NotificationChannels
+import dev.eclipse.ssh.background.cancelAlert
 import dev.eclipse.ssh.background.postAlert
 import dev.eclipse.ssh.di.LinuxUserspaceGraph
 import dev.eclipse.ssh.di.LinuxUserspaceGraphProvider
@@ -649,6 +650,15 @@ class LinuxUserspaceController
                             if (promoted) {
                                 held = true
                                 foregroundHoldLost.value = false
+                                // Retire the "Linux runs only while the app is open" alert this
+                                // rule posted the last time promotion was refused: a backgrounded
+                                // app cannot be the one to notice the 24-hour window rolled over,
+                                // so the alert was left sitting in the shade even after a later
+                                // foreground transition re-promoted the service successfully. The
+                                // alert is setAutoCancel(true), so a tap would clear it — but the
+                                // user has no reason to tap a warning about a state that no longer
+                                // holds, and the honest signal is that the hold is back.
+                                cancelAlert(appContext, NotificationChannels.ID_LINUX_PROMOTION)
                             } else {
                                 postAlert(
                                     appContext,
@@ -657,7 +667,7 @@ class LinuxUserspaceController
                                     appContext.getString(R.string.notif_linux_promotion_body),
                                     PendingIntent.getActivity(
                                         appContext,
-                                        0,
+                                        REQUEST_LINUX_PROMOTION_OPEN,
                                         Intent(appContext, MainActivity::class.java),
                                         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
                                     ),
@@ -703,5 +713,12 @@ class LinuxUserspaceController
              * the import treats it as "no denominator" rather than as a failure.
              */
             const val UNKNOWN_LENGTH = -1L
+
+            /**
+             * The promotion alert's PendingIntent request code. Was bare `0`, shared with every other
+             * poster that also picked `0` and collapsed under `FLAG_UPDATE_CURRENT` — offset here so
+             * the alert's tap identity is its own.
+             */
+            private const val REQUEST_LINUX_PROMOTION_OPEN = 30
         }
     }

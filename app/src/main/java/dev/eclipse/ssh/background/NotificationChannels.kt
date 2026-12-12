@@ -30,6 +30,19 @@ internal object NotificationChannels {
     const val LINUX = "linux_userspace"
 
     /**
+     * "Your command finished" — a terminal the user armed to beep on quiet has gone silent. A channel
+     * of its own, not [TRANSFERS], so a user who mutes transfers keeps terminal pings (and vice
+     * versa).
+     *
+     * Registered centrally in [ensureCreated], not lazily in `TransferNotifier`'s `init` block: the
+     * central-registration fix that [ensureCreated]'s own KDoc describes exists precisely so a poster
+     * can fire before the service that owns the channel has run. `TransferNotifier` is a Hilt
+     * singleton first built when `MainActivity` composes — after the app process is up — but the
+     * whole point of centralising is that *no* poster is the trusted first.
+     */
+    const val TERMINAL = "terminal_events"
+
+    /**
      * The channel id a previous build used for transfer results, before [TRANSFERS] was the only one.
      *
      * Kept as a constant rather than inlined into the deletion because it is a *historical* id: it
@@ -93,6 +106,11 @@ internal object NotificationChannels {
                         context.getString(R.string.channel_linux),
                         NotificationManager.IMPORTANCE_LOW,
                     ).apply { description = context.getString(R.string.channel_linux_desc) },
+                    NotificationChannel(
+                        TERMINAL,
+                        context.getString(R.string.channel_terminal),
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ).apply { description = context.getString(R.string.channel_terminal_desc) },
                 ),
             )
             // An earlier build registered a second transfer channel, "transfer_results", beside the
@@ -148,4 +166,22 @@ internal fun postAlert(
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .build()
     runCatching { NotificationManagerCompat.from(context).notify(id, notification) }
+}
+
+/**
+ * Cancels a previously posted alert by [id].
+ *
+ * The mirror of [postAlert]: alerts are `setAutoCancel(true)`, so they clear on a tap, but a
+ * condition that resolves on its own (a promotion that later succeeded, a timeout window that
+ * rolled over) leaves the alert sitting in the shade until the user taps it — a stale warning
+ * about a state that no longer holds. This is the call that retires it once the condition is gone.
+ *
+ * Silently no-ops when the alert was never posted (or already cancelled): [cancel] is documented
+ * to tolerate both, so no existence check is needed.
+ */
+internal fun cancelAlert(
+    context: Context,
+    id: Int,
+) {
+    runCatching { NotificationManagerCompat.from(context).cancel(id) }
 }

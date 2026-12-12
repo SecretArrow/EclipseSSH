@@ -19,6 +19,17 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!--
+      Battery-optimization exemption prompt. A foreground service alone does not protect against
+      Doze (CPU suspended between maintenance windows even with the service promoted) or against
+      OEM "battery optimization" / auto-start managers (Xiaomi/Huawei/Samsung) that kill background
+      services outright. REQUEST_IGNORE_BATTERY_OPTIMIZATIONS lets the app ask the user to exempt it,
+      which is what keeps a long Linux install, an apt upgrade or a background download alive once
+      the screen is off. The prompt is user-initiated (the app asks before asking the system), never
+      silent.
+    -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+
     <!-- Biometric vault unlock. USE_BIOMETRIC is normal-level: no runtime prompt. -->
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
@@ -461,12 +472,24 @@
           LinuxUserspaceController (never requested directly), dataSync
           matching the session service's type since the two share one
           six-hour-per-day budget on Android 15.
+
+          specialUse is the fallback when that budget exhausts: a long
+          install or an all-day terminal session is exactly the case
+          specialUse exists for, and re-promoting to it in onTimeout
+          (mirroring the session service) keeps the process at foreground
+          importance past the cap rather than dropping the proot children
+          out of it. The subtype property is the one sentence Google
+          requires for a specialUse service.
         -->
         <service
             android:name=".background.LinuxUserspaceService"
             android:exported="false"
-            android:foregroundServiceType="dataSync"
-            android:stopWithTask="false" />
+            android:foregroundServiceType="dataSync|specialUse"
+            android:stopWithTask="false">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Keeps the local Linux userspace and its forked proot shells alive while the app is in the background" />
+        </service>
 
         <!--
           WorkManager is initialised on demand through Hilt
