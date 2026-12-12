@@ -74,8 +74,10 @@ fun DistroCardGrid(
                         .width(172.dp)
                         .semantics {
                             role = Role.Button
-                            selected = isSelected
-                            contentDescription = if (isSelected) "Selected" else ""
+                            if (isSelected) {
+                                this.selected = true
+                                contentDescription = "Selected"
+                            }
                         },
             ) {
                 Column(Modifier.padding(12.dp)) {
