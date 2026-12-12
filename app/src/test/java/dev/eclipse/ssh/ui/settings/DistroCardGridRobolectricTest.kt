@@ -81,22 +81,31 @@ class DistroCardGridRobolectricTest {
      * drawn from.
      */
     private fun newController(): LinuxUserspaceController {
-        val distro = TestTarballs.fixtureDistro(
-            "https://fixtures.invalid/rootfs.tar.gz",
-            TestTarballs.sha256(FIXTURE),
-        )
+        val distro =
+            TestTarballs.fixtureDistro(
+                "https://fixtures.invalid/rootfs.tar.gz",
+                TestTarballs.sha256(FIXTURE),
+            )
         val rootDir = Files.createTempDirectory("distro-grid").toFile().apply { deleteOnExit() }
         val spawner = ScriptedPtySpawner()
-        val runtime = dev.eclipse.ssh.linux.ProotRuntime(rootDir, fakeNativeLibraryDir(), spawner)
-        val diagnostics = dev.eclipse.ssh.linux.UserspaceDiagnostics()
+        val runtime =
+            dev.eclipse.ssh.linux
+                .ProotRuntime(rootDir, fakeNativeLibraryDir(), spawner)
+        val diagnostics =
+            dev.eclipse.ssh.linux
+                .UserspaceDiagnostics()
         val installer =
             dev.eclipse.ssh.linux.RootfsInstaller(
                 rootDir,
                 distro,
                 downloader = { _, target, _, _, onChunk ->
                     TestTarballs.serving(FIXTURE).download(
-                        "https://fixtures.invalid/rootfs.tar.gz", target, 0L, { false }, onChunk,
-                    )
+                            "https://fixtures.invalid/rootfs.tar.gz",
+                            target,
+                            0L,
+                            { false },
+                            onChunk,
+                        )
                 },
                 diagnostics = diagnostics,
             )
@@ -115,15 +124,19 @@ class DistroCardGridRobolectricTest {
                 runtime,
                 installer,
                 distribution,
-                dev.eclipse.ssh.linux.LinuxProcessManager(),
-                dev.eclipse.ssh.linux.LinuxWorkspaceManager(runtime),
+                dev.eclipse.ssh.linux
+                    .LinuxProcessManager(),
+                dev.eclipse.ssh.linux
+                    .LinuxWorkspaceManager(runtime),
                 File(rootDir.parentFile, "${rootDir.name}-workspace-backup.tar.gz"),
             )
         val graph =
             dev.eclipse.ssh.di.LinuxUserspaceGraph(
                 distro, runtime, installer, distribution,
-                dev.eclipse.ssh.linux.LinuxProcessManager(),
-                dev.eclipse.ssh.linux.LinuxWorkspaceManager(runtime),
+                dev.eclipse.ssh.linux
+                    .LinuxProcessManager(),
+                dev.eclipse.ssh.linux
+                    .LinuxWorkspaceManager(runtime),
                 manager,
             )
         val provider =
