@@ -2,7 +2,7 @@ package dev.eclipse.ssh.ui.settings
 
 import android.content.Context
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
@@ -43,13 +43,18 @@ import java.nio.file.Files
  * Hilt-injected controller stays unsupported and its section stays hidden; what is asserted
  * here is the screen's rendering of a supported state, driven through the controller's real
  * uiState shape rather than a composable isolated from it.
+ *
+ * A plain compose rule, not an activity rule: the grid is composed from the hand-built
+ * controller's state, so no activity is involved — and `UbuntuActivity` sets its own content,
+ * which a second setContent from the rule would overwrite-illegally. Robolectric stays as
+ * the environment because the controller and its graph are Android-typed.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = EclipseApp::class, sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
 @OptIn(ExperimentalCoroutinesApi::class)
 class DistroCardGridRobolectricTest {
     @get:Rule
-    val compose = createAndroidComposeRule<UbuntuActivity>()
+    val compose = createComposeRule()
 
     private val appContext: Context get() = ApplicationProvider.getApplicationContext()
 
@@ -100,12 +105,12 @@ class DistroCardGridRobolectricTest {
                 distro,
                 downloader = { _, target, _, _, onChunk ->
                     TestTarballs.serving(FIXTURE).download(
-                            "https://fixtures.invalid/rootfs.tar.gz",
-                            target,
-                            0L,
-                            { false },
-                            onChunk,
-                        )
+                        "https://fixtures.invalid/rootfs.tar.gz",
+                        target,
+                        0L,
+                        { false },
+                        onChunk,
+                    )
                 },
                 diagnostics = diagnostics,
             )
@@ -132,7 +137,10 @@ class DistroCardGridRobolectricTest {
             )
         val graph =
             dev.eclipse.ssh.di.LinuxUserspaceGraph(
-                distro, runtime, installer, distribution,
+                distro,
+                runtime,
+                installer,
+                distribution,
                 dev.eclipse.ssh.linux
                     .LinuxProcessManager(),
                 dev.eclipse.ssh.linux
@@ -181,8 +189,8 @@ class DistroCardGridRobolectricTest {
      * The grid itself, rendered from the state above in isolation: the selected card is named
      * and carries its one-line kind, and the family tag rides every Ubuntu-family card.
      *
-     * Composed directly rather than through the activity because the activity's own controller
-     * is Hilt-injected with the device's real (unsupported) graph; the string assertions use
+     * Composed on a plain rule because the grid is driven by the hand-built controller's
+     * state, not an activity; the string assertions use
      * the all-nodes form for any text more than one card carries (the tagline is per-family,
      * so every LTS card shares it — a single-match matcher would throw on the count).
      */
