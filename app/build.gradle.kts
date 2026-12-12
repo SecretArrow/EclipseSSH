@@ -259,6 +259,16 @@ android {
                         .asFile
                 test.doFirst { jvmTmpDir.mkdirs() }
                 test.systemProperty("java.io.tmpdir", jvmTmpDir.absolutePath)
+                // Robolectric's own MavenDependencyResolver downloads android-all-instrumented
+                // at test runtime, straight from repo1.maven.org, bypassing Gradle's repositories
+                // (the settings.gradle.kts mirror does not cover it). It honors these system
+                // properties instead. The mirror below is a read-through cache of Central serving
+                // the identical bytes; it exists because repo1 has been answering runner IPs
+                // with HTTP 429 on the ~100MB jar while returning 200 for the .pom, which fails
+                // the unit job with 84 classMethod errors that look like a code regression but
+                // are pure infra.
+                test.systemProperty("robolectric.dependency.repo.id", "aliyun")
+                test.systemProperty("robolectric.dependency.repo.url", "https://maven.aliyun.com/repository/public")
                 // Gradle gives test JVMs 512m. That is enough for plain JVM tests but not for
                 // Compose under Robolectric at sdk 35: the android-all jar, a full semantics tree
                 // and Robolectric's ShadowTrace section deque together exhaust it mid-test, and it

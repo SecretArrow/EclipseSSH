@@ -21,6 +21,17 @@ dependencyResolutionManagement {
         // Maven Central release. It is a build-time artifact host, not a plugin source, so
         // it belongs here rather than in pluginManagement.
         maven { url = uri("https://jitpack.io") }
+        // Robolectric's android-all-instrumented jars are not Gradle dependencies - they
+        // are fetched at test runtime by Robolectric's own MavenDependencyResolver straight
+        // from repo1.maven.org, ignoring the repositories above. That resolver honors the
+        // robolectric.dependency.repo.* system properties, so a fallback mirror is wired
+        // through the test task's systemProperties in app/build.gradle.kts (see the
+        // robolectric.properties comment there). This mirror exists because repo1 has been
+        // returning HTTP 429 to runner IPs for the ~100MB jar while answering the .pom
+        // with 200, which fails the unit job with 84 classMethod errors that look like a
+        // code regression but are not. The mirror is a read-through cache of Central and
+        // serves the identical artifact bytes.
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
     }
 }
 
