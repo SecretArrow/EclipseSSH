@@ -28,8 +28,8 @@ android {
         applicationId = "dev.eclipse.ssh"
         minSdk = 28
         targetSdk = 35
-        versionCode = 73
-        versionName = "1.23.15"
+        versionCode = 74
+        versionName = "1.23.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
