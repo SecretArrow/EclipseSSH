@@ -239,8 +239,16 @@ class ShortcutBarActivityRobolectricTest {
         compose.waitForIdle()
         compose.onNodeWithText("Save").performScrollTo().performClick()
 
-        val stored = runBlocking { repository.settings.first().terminalKeyBarJson }
-        val saved = KeyBarPrefsCodec.decode(stored)
+        // The save is a real DataStore write on Dispatchers.IO, so the store is pumped until
+        // the write has landed; reading it on the click's own thread would race the write and
+        // assert against the default bar the editor opened on.
+        val blob = { runBlocking { repository.settings.first().terminalKeyBarJson } }
+        val defaultBlob = AppSettings().terminalKeyBarJson
+        pumpUntil(describe = { "the save never reached the store" }) {
+            blob() != defaultBlob
+        }
+
+        val saved = KeyBarPrefsCodec.decode(blob())
         assertWithMessage("the save wrote the default bar rather than the edited one")
             .that(saved.caps.count { it.visible })
             .isEqualTo(loaded.caps.count { it.visible } - 1)
