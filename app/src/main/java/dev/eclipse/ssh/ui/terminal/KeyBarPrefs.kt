@@ -85,11 +85,37 @@ data class KeyBarPrefs(
                 val half = (visible.size + 1) / 2
                 listOf(visible.take(half), visible.drop(half))
             }
-            KeyBarLayoutMode.CUSTOM ->
-                List(rows.coerceIn(1, KeyBarPrefsCodec.MAX_ROWS)) { row ->
-                    visible.filter { it.row == row }
-                }
+            // A cap whose row sits past the row count is folded onto the last drawn row rather
+            // than dropped: the row stepper and a hand-edited blob can both produce that state,
+            // and a cap the editor shows as visible must never be silently absent from the bar.
+            KeyBarLayoutMode.CUSTOM -> {
+                val rowCount = rows.coerceIn(1, KeyBarPrefsCodec.MAX_ROWS)
+                val placed = visible.map { cap -> cap.copy(row = cap.row.coerceAtMost(rowCount - 1)) }
+                List(rowCount) { row -> placed.filter { it.row == row } }
+            }
         }
+    }
+
+    /**
+     * Caps sitting on rows past the row count, moved back onto the last row.
+     *
+     * The editor's "Fewer rows" button shrinks [rows] without touching the caps, so a visible cap
+     * can end up parked on a row the bar no longer draws - still switched on in the list, gone
+     * from the bar, and saved that way. This is the write the stepper makes instead: every
+     * orphaned cap lands at the end of the new last row, after the caps already there, in
+     * (row, order) sequence with everything else. Hidden caps are folded too, so the stored
+     * arrangement never carries a phantom row for a later switch-on to surprise.
+     */
+    fun withCapsFoldedOntoDrawnRows(): KeyBarPrefs {
+        val rowCount = rows.coerceIn(1, KeyBarPrefsCodec.MAX_ROWS)
+        if (caps.all { it.row < rowCount }) return this
+        val held = caps.filter { it.row < rowCount }
+        val orphaned = caps.filter { it.row >= rowCount }
+        val lastRow = held.filter { it.row == rowCount - 1 }
+        val lastOrder = lastRow.maxOfOrNull { it.order } ?: -1
+        return copy(
+            caps = held + orphaned.mapIndexed { index, cap -> cap.copy(row = rowCount - 1, order = lastOrder + 1 + index) },
+        )
     }
 
     /**

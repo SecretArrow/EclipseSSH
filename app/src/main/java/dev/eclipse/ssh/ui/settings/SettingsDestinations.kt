@@ -82,7 +82,12 @@ abstract class SettingsDestinationActivity : ComponentActivity() {
             SettingsDestination(
                 settingsRepository = settingsRepository,
                 title = screenTitle,
-                onClose = { finish() },
+                // The arrow is a back press, not a second finish(): routed through the dispatcher,
+                // a destination's own BackHandler - its dirty guard, when it has one - intercepts
+                // the arrow exactly as it intercepts the system gesture, and with no handler
+                // composed the dispatcher falls back to the default back behavior, which is the
+                // finish() every other destination wants.
+                onClose = { onBackPressedDispatcher.onBackPressed() },
             ) { settings -> Body(settings, settingsRepository) }
         }
     }

@@ -291,4 +291,108 @@ class KeyBarPrefsCodecTest {
         val down = moveRow(prefs, alt, +1)
         assertThat(down.rowsForLayout()[1].map { it.id }).containsExactly("F1", "ALT").inOrder()
     }
+
+    @Test
+    fun `CUSTOM mode folds caps past the row count onto the last drawn row`() {
+        // The shape the "Fewer rows" button used to leave behind: a visible cap parked on a row
+        // the bar no longer draws. It must land on the last drawn row, not vanish while the
+        // editor still shows its switch on.
+        val prefs =
+            KeyBarPrefs(
+                mode = KeyBarLayoutMode.CUSTOM,
+                rows = 2,
+                caps =
+                    listOf(
+                        KeyBarCap("CTRL", KeyBarCapKind.LATCH, row = 0, order = 0),
+                        KeyBarCap("ALT", KeyBarCapKind.LATCH, row = 0, order = 1),
+                        // Orphaned past the row count, visible.
+                        KeyBarCap("F1", KeyBarCapKind.KEY, row = 2, order = 0),
+                        KeyBarCap("F2", KeyBarCapKind.KEY, row = 5, order = 0, visible = false),
+                    ),
+            )
+
+        val rows = prefs.rowsForLayout()
+
+        assertThat(rows).hasSize(2)
+        // The orphaned F1 renders on the last drawn row rather than not at all.
+        assertThat(rows[1].map { it.id }).containsExactly("F1").inOrder()
+    }
+
+    @Test
+    fun `folding caps onto drawn rows relocates orphans and renumbers the last row`() {
+        val prefs =
+            KeyBarPrefs(
+                mode = KeyBarLayoutMode.CUSTOM,
+                rows = 2,
+                caps =
+                    listOf(
+                        KeyBarCap("CTRL", KeyBarCapKind.LATCH, row = 0, order = 0),
+                        KeyBarCap("F1", KeyBarCapKind.KEY, row = 1, order = 0),
+                        KeyBarCap("F2", KeyBarCapKind.KEY, row = 2, order = 0),
+                        KeyBarCap("F3", KeyBarCapKind.KEY, row = 2, order = 1),
+                    ),
+            )
+
+        val folded = prefs.withCapsFoldedOntoDrawnRows()
+
+        // Everything now lives on a drawn row; F2 and F3 follow F1 in sequence.
+        assertThat(folded.caps.map { it.row to it.order })
+            .containsExactly(
+                0 to 0,
+                1 to 0,
+                1 to 1,
+                1 to 2,
+            ).inOrder()
+        // And the fold is stable: folding again changes nothing.
+        assertThat(folded.withCapsFoldedOntoDrawnRows().caps).isEqualTo(folded.caps)
+        // A configuration with nothing orphaned passes through untouched.
+        assertThat(prefs.copy(caps = prefs.caps.take(2)).withCapsFoldedOntoDrawnRows().caps)
+            .isEqualTo(prefs.caps.take(2))
+    }
+
+    @Test
+    fun `a move skips hidden neighbours instead of swapping through them`() {
+        // The default bar after the standard caps merge: thirteen hidden caps sit at (0, 0),
+        // between CTRL and ALT. A right-move from CTRL used to swap with one of them - nothing
+        // the user could see - and parked the hidden cap ahead of ESC, where it landed when
+        // switched back on. The move now skips to the nearest visible neighbour: ALT.
+        val prefs =
+            KeyBarPrefs().withMissingStandardCaps()
+        val ctrl = prefs.caps.first { it.id == "CTRL" }
+
+        val moved = move(prefs, ctrl, +1)
+
+        val row = moved.rowsForLayout().single()
+        assertThat(row.map { it.id })
+            .containsExactly(
+                "ALT",
+                "CTRL",
+                "SHIFT",
+                "ESCAPE",
+                "TAB",
+                "ARROW_LEFT",
+                "ARROW_DOWN",
+                "ARROW_UP",
+                "ARROW_RIGHT",
+                "HOME",
+                "END",
+                "PAGE_UP",
+                "PAGE_DOWN",
+                "DELETE",
+                "BACKSPACE",
+                "ENTER",
+            ).inOrder()
+        // The swap itself stays within the row, and the visible caps keep one stable sequence:
+        // the renumber is dense over the *whole* row (hidden caps sit between CTRL and ALT in
+        // the sort order), so what the bar guarantees is that no two visible caps share an
+        // order and the row still renders ALT, CTRL, SHIFT, ... in the swapped order above.
+        assertThat(moved.caps.filter { it.visible }.map { it.row })
+            .containsExactly(*Array(16) { 0 })
+        assertThat(
+            moved.caps
+                .filter { it.visible }
+                .map { it.order }
+                .distinct(),
+        ).hasSize(16)
+    }
 }

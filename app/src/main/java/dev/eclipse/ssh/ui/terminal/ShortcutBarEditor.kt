@@ -10,12 +10,14 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.filled.KeyboardArrowRight
@@ -40,6 +42,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -204,6 +207,7 @@ fun ShortcutBarEditorBody(
     modifier: Modifier = Modifier,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = modifier) {
+        ShortcutBarPreview(prefs = state.prefs)
         LayoutSection(prefs = state.prefs, onChange = { state.prefs = it })
         CapsSection(
             prefs = state.prefs,
@@ -213,6 +217,34 @@ fun ShortcutBarEditorBody(
             onPreset = { state.requestPreset(it) },
         )
     }
+}
+
+/**
+ * The bar as the terminal will draw it, live: every edit below is answered here first, because
+ * `state.prefs` is the same mutable state the sections write to.
+ *
+ * It reuses [TerminalKeyRow] rather than redrawing the caps, so the preview is the terminal's
+ * render by construction - the same fallback labels, the same dead-cap suppression, the same
+ * row cutting. The latches are a local copy (there is no session to arm), and key and text taps
+ * are no-ops: a preview shows the bar, it does not act. Latch taps still toggle the local copy,
+ * which previews what "armed" looks like and touches nothing beyond this composition.
+ */
+@Composable
+private fun ShortcutBarPreview(
+    prefs: KeyBarPrefs,
+    modifier: Modifier = Modifier,
+) {
+    val latches = remember { TerminalLatches() }
+    TerminalKeyRow(
+        latches = latches,
+        prefs = prefs,
+        onKey = { _, _, _, _ -> },
+        onText = {},
+        onChar = { _, _, _ -> },
+        // The card the editor sits in is surface, so surface is what the row blends into.
+        background = MaterialTheme.colorScheme.surface,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -291,7 +323,16 @@ private fun LayoutSection(
         if (prefs.mode == KeyBarLayoutMode.CUSTOM) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 IconButton(
-                    onClick = { onChange(prefs.copy(rows = (prefs.rows - 1).coerceIn(1, KeyBarPrefsCodec.MAX_ROWS))) },
+                    // Shrinking the row count folds the caps that sat on the removed rows onto
+                    // the new last row rather than leaving them parked on a row the bar no
+                    // longer draws: still switched on in the list, silently gone from the bar.
+                    onClick = {
+                        onChange(
+                            prefs
+                                .copy(rows = (prefs.rows - 1).coerceIn(1, KeyBarPrefsCodec.MAX_ROWS))
+                                .withCapsFoldedOntoDrawnRows(),
+                        )
+                    },
                     modifier = Modifier.semantics { contentDescription = "Fewer rows" },
                 ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = null) }
                 Text(
@@ -394,16 +435,33 @@ private fun CapRow(
     onEdit: (KeyBarCap) -> Unit,
 ) {
     val label = cap.label ?: KeyBarCatalog.defaultLabel(cap)
-    Surface(shape = RoundedCornerShape(8.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
+    // The whole row is the switch - the HostFormActivity idiom. `toggleable` puts the label, the
+    // explanation and the switch in one accessible node, so a thumb lands anywhere on the row and
+    // TalkBack announces the cap and its state once. The buttons at the trailing edge keep their
+    // own clickable semantics: children consume their own taps, so they stay separate targets.
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .toggleable(
+                    value = cap.visible,
+                    role = Role.Switch,
+                    onValueChange = { visible ->
+                        onChange(prefs.copy(caps = prefs.caps.map { if (it.id == cap.id) it.copy(visible = visible) else it }))
+                    },
+                ),
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            // Null handler: the row above owns the input, and a second clickable node here
+            // would swallow taps on the switch itself and be announced twice.
             Switch(
                 checked = cap.visible,
-                onCheckedChange = { visible ->
-                    onChange(prefs.copy(caps = prefs.caps.map { if (it.id == cap.id) it.copy(visible = visible) else it }))
-                },
+                onCheckedChange = null,
                 modifier = Modifier.semantics { contentDescription = "Show $label" },
             )
             Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
@@ -424,7 +482,9 @@ private fun CapRow(
             }
             if (cap.kind == KeyBarCapKind.TEXT) {
                 IconButton(onClick = { onEdit(cap) }, modifier = Modifier.semantics { contentDescription = "Edit $label" }) {
-                    Icon(Icons.Default.KeyboardArrowLeft, contentDescription = null, Modifier.size(18.dp))
+                    // Edit, the affordance the app uses for "change this entry" everywhere else -
+                    // not a chevron, which is the move-left arrow two slots to the right of it.
+                    Icon(Icons.Default.Edit, contentDescription = null, Modifier.size(18.dp))
                 }
                 IconButton(
                     onClick = { onChange(prefs.copy(caps = prefs.caps.filterNot { it.id == cap.id })) },
@@ -474,7 +534,7 @@ private fun OrderArrows(
     }
 }
 
-/** Swaps [cap] with its neighbour in reading order, or no-op at the edge. */
+/** Swaps [cap] with its nearest *visible* neighbour in reading order, or no-op at the edge. */
 internal fun move(
     prefs: KeyBarPrefs,
     cap: KeyBarCap,
@@ -483,8 +543,14 @@ internal fun move(
     val sorted = prefs.caps.sortedWith(compareBy({ it.row }, { it.order }))
     val index = sorted.indexOfFirst { it.id == cap.id }
     if (index < 0) return prefs
-    val target = index + delta
-    if (target < 0 || target >= sorted.size) return prefs
+    // Hidden neighbours are skipped, not swapped through: the standard caps merge in at
+    // (0, 0), so a swap with a hidden cap changes nothing the user can see - the cap stays put
+    // and the arrow reads as dead - while silently parking the hidden cap on the far side of
+    // the visible one, where it lands when it is switched back on.
+    val direction = if (delta > 0) 1 else -1
+    var target = index + direction
+    while (target in sorted.indices && !sorted[target].visible) target += direction
+    if (target !in sorted.indices) return prefs
     if (sorted[target].row != sorted[index].row) return prefs
     val swapped = sorted.toMutableList()
     val held = swapped[index]
