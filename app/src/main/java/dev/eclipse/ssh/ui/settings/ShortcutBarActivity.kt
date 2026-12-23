@@ -194,10 +194,10 @@ class ShortcutBarActivity : SettingsDestinationActivity() {
         // protection the dialog *did* have - the confirmation before a preset or a reset discards a
         // hand-built bar - is neither weakened nor reworded, and is the shared dialog above.
         //
-        // The shell's back arrow calls `finish()` directly from outside this body, so this guard
-        // covers the system back and not the arrow. That is a real gap and it is not hidden here: a
-        // screen that wants the arrow to ask as well needs the shell to hand its close action to the
-        // content, which is a change to `SettingsDestination`, not to this file.
+        // The shell's back arrow is routed through the activity's back dispatcher (see
+        // `SettingsDestinationActivity`), so this one handler covers the system gesture *and* the
+        // arrow: either way, dirty edits ask before they go, and a clean editor falls through
+        // and leaves.
         if (confirmingDiscard) {
             AlertDialog(
                 onDismissRequest = { confirmingDiscard = false },
