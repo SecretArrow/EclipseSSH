@@ -23,16 +23,22 @@ import org.robolectric.annotation.Config
  * showed the piled bar; the frame-level tests could not see it, because the pile is a layout fact
  * below the frame.
  *
- * The assertions are geometric rather than pixel-based: within a row the left edge must grow with
- * reading order (a Row lays out in order; a Box puts everything at one x), and the second row must
- * sit below the first. Both hold for every font and every device density, which is what makes them
- * worth pinning here rather than in an instrumentation golden.
+ * The assertions are geometric rather than pixel-based, and they compare caps that fit the viewport:
+ * within a row the left edge must grow with reading order (a Row lays out in order; a Box puts
+ * everything at one x), and the second row must sit below the first. A cap scrolled past the
+ * viewport's edge reports no usable position under Robolectric, so the order claim rides on the
+ * first five caps of a row — CTRL through TAB, three hundred of the four hundred eleven dp the
+ * qualifiers give — and both facts hold for every font and every device density, which is what makes
+ * them worth pinning here rather than in an instrumentation golden.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = EclipseApp::class, sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
 class TerminalKeyRowLayoutRobolectricTest {
     @get:Rule
     val compose = createComposeRule()
+
+    /** The five caps every case below compares, in reading order: they fit the viewport together. */
+    private val firstFive = listOf("CTRL", "ALT", "SHIFT", "ESC", "TAB")
 
     private fun setBar(prefs: KeyBarPrefs) {
         compose.setContent {
@@ -51,39 +57,43 @@ class TerminalKeyRowLayoutRobolectricTest {
 
     /**
      * The default bar is one row of sixteen caps — the three latches then the [NAMED_ROW] keys.
-     * The first and the last of them must not share an x: that is the whole difference between a
-     * row and a pile. The last cap sits past the viewport's width, which a scroll container still
-     * lays out and reports; its bounds are read root-relative, viewport or not.
+     * Each of the first five must sit to the right of the one before it: that is the whole
+     * difference between a row and a pile, because in a pile every cap shares one x and the second
+     * comparison fails at once.
      */
     @Test
     fun capsLayOutSideBySideInsteadOfStackedInOnePile() {
         setBar(KeyBarPrefs())
-        val first = compose.onNodeWithText("CTRL").getBoundsInRoot()
-        val last = compose.onNodeWithText("⏎").getBoundsInRoot()
-        assertWithMessage(
-            "the row's caps stack at one x instead of laying out in order: CTRL at x=%d, the last cap at x=%d",
-            first.left,
-            last.left,
-        ).that(last.left).isGreaterThan(first.left)
+        val caps = firstFive.map { compose.onNodeWithText(it).getBoundsInRoot() }
+        for (index in 1 until caps.size) {
+            assertWithMessage("cap $index does not sit to the right of cap ${index - 1}")
+                .that(caps[index].left)
+                .isGreaterThan(caps[index - 1].left)
+        }
     }
 
     /**
      * DOUBLE mode halves the same sixteen caps onto two rows of eight: CTRL..the up arrow on the
-     * first, the right arrow..the enter key on the second. Each row lays out in order within
-     * itself, and the second row sits below the first — the two facts a two-row bar is made of.
+     * first, the right arrow..the enter key on the second. The first row's visible caps lay out in
+     * order within themselves, the second row's first two do the same, and the second row sits below
+     * the first — the two facts a two-row bar is made of.
      */
     @Test
     fun twoRowsDrawBothRowsLaidOutWithinThemselves() {
         setBar(KeyBarPrefs(mode = KeyBarLayoutMode.DOUBLE))
-        val rowOneFirst = compose.onNodeWithText("CTRL").getBoundsInRoot()
-        val rowOneLast = compose.onNodeWithText("↑").getBoundsInRoot()
+        val rowOne = firstFive.map { compose.onNodeWithText(it).getBoundsInRoot() }
         val rowTwoFirst = compose.onNodeWithText("→").getBoundsInRoot()
-        val rowTwoLast = compose.onNodeWithText("⏎").getBoundsInRoot()
-        assertWithMessage("the first row does not lay its caps out in order")
-            .that(rowOneLast.left).isGreaterThan(rowOneFirst.left)
+        val rowTwoSecond = compose.onNodeWithText("HOME").getBoundsInRoot()
+        for (index in 1 until rowOne.size) {
+            assertWithMessage("the first row does not lay its caps out in order")
+                .that(rowOne[index].left)
+                .isGreaterThan(rowOne[index - 1].left)
+        }
         assertWithMessage("the second row does not lay its caps out in order")
-            .that(rowTwoLast.left).isGreaterThan(rowTwoFirst.left)
+            .that(rowTwoSecond.left)
+            .isGreaterThan(rowTwoFirst.left)
         assertWithMessage("the second row is not below the first")
-            .that(rowTwoFirst.top).isGreaterThan(rowOneFirst.top)
+            .that(rowTwoFirst.top)
+            .isGreaterThan(rowOne.first().top)
     }
 }
