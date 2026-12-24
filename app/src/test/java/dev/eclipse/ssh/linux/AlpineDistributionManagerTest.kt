@@ -67,7 +67,7 @@ class AlpineDistributionManagerTest {
      * the one difference from the Ubuntu wiring this test exists to pin.
      */
     @Test
-    fun `ticked accounts join wheel under /bin/sh, and an empty selection emits no step`() =
+    fun `ticked accounts join wheel under the sh shell, and an empty selection emits no step`() =
         runTest {
             // The empty selection first: no step, no registry entries, no guest lines.
             val plain = Harness()
