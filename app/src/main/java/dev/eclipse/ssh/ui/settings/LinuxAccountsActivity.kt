@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,6 +34,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dagger.hilt.android.AndroidEntryPoint
 import dev.eclipse.ssh.data.model.AppSettings
@@ -328,10 +331,24 @@ internal fun ChangePasswordDialog(
     // state plainly: a dialog window that holds text fields never settles waitForIdle (the class
     // doc of PinLockActivityRobolectricTest says as much), so the suite composes the form the way
     // this dialog does, and what the window adds around it is a dismissal path.
-    AlertDialog(
+    //
+    // A Dialog rather than an AlertDialog: the form carries its own buttons, and AlertDialog's
+    // confirm-button slot is not optional — an empty one would leave a band of dead padding
+    // under the form's own row. The Surface carries the dialog's own colours and shape.
+    Dialog(
         onDismissRequest = onDismiss,
-        text = { ChangePasswordForm(username = username, onDismiss = onDismiss, onSubmit = onSubmit) },
-    )
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Surface(
+            shape = MaterialTheme.shapes.extraLarge,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+        ) {
+            ChangePasswordForm(username = username, onDismiss = onDismiss, onSubmit = onSubmit)
+        }
+    }
 }
 
 /**
@@ -357,7 +374,10 @@ internal fun ChangePasswordForm(
             confirm.isNotBlank() &&
             passwordProblem == null &&
             confirmProblem == null
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.padding(24.dp),
+    ) {
         Text(
             "Change the password for $username",
             style = MaterialTheme.typography.headlineSmall,
