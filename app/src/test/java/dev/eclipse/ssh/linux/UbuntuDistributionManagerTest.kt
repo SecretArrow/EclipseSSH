@@ -703,7 +703,7 @@ class UbuntuDistributionManagerTest {
             // The twelve per-package refusals are one fact, not twelve entries: they all said the
             // same sentence, because it is the same half-configured package every apt command trips on.
             assertThat(export.lines().count { it.contains("base packages refused one by one") }).isEqualTo(1)
-            assertThat(export).contains("12/12 refused")
+            assertThat(export).contains("13/13 refused")
         }
 
     @Test
@@ -862,7 +862,7 @@ class UbuntuDistributionManagerTest {
             // The whole of what the install adds, in one command, all twelve from the pinned archive.
             assertThat(commands).contains(
                 "apt-get install -y --no-install-recommends " +
-                    "apt-utils bash-completion ca-certificates cron curl git htop openssh-client sudo unzip wget zip",
+                    "apt-utils bash-completion ca-certificates cron curl file git htop openssh-client sudo unzip wget zip",
             )
             // And no third-party registry in the path, because nothing was ticked on the dialog: the
             // NodeSource route and the npm globals exist only for an install that asked for them, so a
@@ -1666,7 +1666,9 @@ class UbuntuDistributionManagerTest {
             assertThat(File(rootfs, "etc/environment").readText()).isEqualTo("PATH=\"$path\"\n")
             // Login shells: sourced by /etc/profile, and it appends only what is missing.
             val profile = File(rootfs, "etc/profile.d/00-eclipse-path.sh").readText()
-            assertThat(profile).contains("for dir in ${path.split(":").joinToString(" ")}; do")
+            assertThat(profile)
+                .contains("for dir in ${path.split(":").joinToString(" ")}")
+            // The home-relative directories are the additions this change exists for.
             assertThat(profile).contains("export PATH")
             // `su -`, which reads login.defs and not /etc/environment, because a login shell resets the
             // environment it was handed.
@@ -1698,6 +1700,59 @@ class UbuntuDistributionManagerTest {
             // And the key it does own is set once, to the app's value — not appended to the old one.
             assertThat(lines.count { it.startsWith("ENV_PATH") }).isEqualTo(1)
             assertThat(lines).contains("ENV_PATH PATH=${UbuntuDistributionManager.LINUX_PATH}")
+        }
+
+    // ------------------------------------------------------------------ installs that must "just work"
+
+    @Test
+    fun `setup installs and runs the shebang shim repair`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            harness.distribution.setup()
+
+            val rootfs = harness.runtime.rootfsDir
+            // The repair script itself, on PATH, executable.
+            val script = File(rootfs, "usr/local/bin/eclipse-fix-shebangs")
+            assertThat(script.isFile).isTrue()
+            assertThat(script.canExecute()).isTrue()
+            assertThat(script.readText()).contains("MARKER=\"# eclipse-shebang-shim\"")
+            // The apt hook that re-runs it after every user-typed install.
+            assertThat(File(rootfs, "etc/apt/apt.conf.d/60eclipse-post-invoke").readText())
+                .contains("eclipse-fix-shebangs")
+            // And the one pass ran: the scripted proot answered it like any other command.
+            assertThat(harness.scripted.commands.any { it.contains("eclipse-fix-shebangs") }).isTrue()
+        }
+
+    @Test
+    fun `the profile script carries the home-relative bin directories`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            harness.distribution.setup()
+
+            val profile = File(harness.runtime.rootfsDir, "etc/profile.d/00-eclipse-path.sh").readText()
+            // An installer that drops a binary under ~/.local/bin or ~/.opencode/bin publishes it
+            // by editing ~/.profile — which this rootfs does not ship. The profile script now
+            // carries those directories itself, existence-guarded.
+            assertThat(profile).contains("\$HOME/.local/bin")
+            assertThat(profile).contains("\$HOME/.opencode/bin")
+            // Still the append-only loop, not an assignment: a hand-arranged PATH keeps its order.
+            assertThat(profile).contains("export PATH")
+            assertThat(profile).doesNotContain("PATH=/usr/local")
+        }
+
+    @Test
+    fun `setup registers the local lib directory with the dynamic linker`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            harness.distribution.setup()
+
+            // A library installed to /usr/local/lib is invisible to the linker until ldconfig
+            // knows the directory — the "installed it, link fails" half of the same complaint.
+            assertThat(File(harness.runtime.rootfsDir, "etc/ld.so.conf.d/eclipse-local-lib.conf").readText())
+                .isEqualTo("/usr/local/lib\n")
         }
 
     // ------------------------------------------------------------------ the programs dpkg needs
@@ -2324,7 +2379,7 @@ class UbuntuDistributionManagerTest {
          */
         const val BASE_PACKAGES_COMMAND =
             "apt-get install -y --no-install-recommends " +
-                "apt-utils bash-completion ca-certificates cron curl git htop openssh-client " +
+                "apt-utils bash-completion ca-certificates cron curl file git htop openssh-client " +
                 "sudo unzip wget zip"
 
         /**

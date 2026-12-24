@@ -16,6 +16,10 @@ dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
         google()
+        // Mirror first: Maven Central has been answering 429 to this sandbox's IP, and the
+        // mirror serves the identical artifact bytes. Central stays second for anything the
+        // mirror lacks. (Robolectric's runtime resolver has its own mirror wiring - see below.)
+        maven { url = uri("https://maven.aliyun.com/repository/public") }
         mavenCentral()
         // JitPack serves vernacular-vnc (com.github.maragung:vernacular-vnc), which has no
         // Maven Central release. It is a build-time artifact host, not a plugin source, so
@@ -31,7 +35,6 @@ dependencyResolutionManagement {
         // with 200, which fails the unit job with 84 classMethod errors that look like a
         // code regression but are not. The mirror is a read-through cache of Central and
         // serves the identical artifact bytes.
-        maven { url = uri("https://maven.aliyun.com/repository/public") }
     }
 }
 

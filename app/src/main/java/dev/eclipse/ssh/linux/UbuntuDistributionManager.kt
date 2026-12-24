@@ -291,6 +291,11 @@ open class UbuntuDistributionManager(
             onStep(SetupStep.INSTALL_EXTRA_PACKAGES)
             installExtraPackages(extras, onProgress, warnings)
         }
+        // After the extras, not before them: an npm global or vendor installer writes new
+        // `#!/usr/bin/env node` shims into /usr/bin, and those are exactly the entries the
+        // shebang repair exists to wrap. Running it once here means the first terminal the
+        // install opens can call everything the install just put there by name.
+        repairShebangShims(warnings)
         onStep(SetupStep.VERIFY)
         return SetupReport(warnings.toList())
     }
@@ -1508,6 +1513,11 @@ open class UbuntuDistributionManager(
                 )
             }
         }
+        // Every successful `npm install -g` leaves a fresh `#!/usr/bin/env node` shim in
+        // /usr/bin, and every one of them is dead on arrival under this proot until the shebang
+        // repair wraps it — the retry above kept the *install* alive through node, but the
+        // command the user will type is the shim.
+        repairShebangShims(warnings)
     }
 
     /**
@@ -1714,8 +1724,54 @@ open class UbuntuDistributionManager(
             // extras — this file guarantees the required ones are present, it does not impose one.
             writeAtomically(File(profileDir, "00-eclipse-path.sh"), PROFILE_PATH_SCRIPT)
             rewriteLoginDefs(File(etc, "login.defs"))
+            // Locally installed libraries — the `make install` and pip/npm payloads that land in
+            // /usr/local/lib — are invisible to the dynamic linker until ldconfig knows the
+            // directory, and ldconfig has no built-in entry for it on this image.
+            val ldDir = File(etc, "ld.so.conf.d")
+            ldDir.mkdirs()
+            writeAtomically(File(ldDir, "eclipse-local-lib.conf"), "/usr/local/lib\n")
         } catch (t: Throwable) {
             warnings += "PATH configuration skipped: ${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * Installs and runs the shebang-shim repair: [SHEBANG_REPAIR_SCRIPT] into
+     * `/usr/local/bin/eclipse-fix-shebangs`, the apt `Post-Invoke` hook that re-runs it after
+     * every dpkg transaction, and one pass of the script itself.
+     *
+     * The hook is what makes the fix hold after the install screen: an `apt install` typed by
+     * the user in a terminal leaves the same broken `#!/usr/bin/env node` shims the npm
+     * pipeline does, and apt re-runs the wrapper pass itself the moment its transaction ends.
+     * npm has no equivalent hook, so a user-typed `npm install -g` is repaired by the next apt
+     * run, the next app start, or by running `eclipse-fix-shebangs` directly — the script is
+     * on PATH and idempotent, so any of the three is safe to repeat.
+     *
+     * Soft in the same sense as [configureGuestPath]: the userspace is fully usable without
+     * the wrappers (the shims are the *extra* tools' entry points, not the system's), so a
+     * rootfs that refuses the write is a warning, not a failed install.
+     */
+    private suspend fun repairShebangShims(warnings: MutableList<String>) {
+        try {
+            val binDir = File(rootfs, "usr/local/bin")
+            binDir.mkdirs()
+            val scriptFile = File(binDir, "eclipse-fix-shebangs")
+            writeAtomically(scriptFile, SHEBANG_REPAIR_SCRIPT)
+            scriptFile.setExecutable(true, false)
+            val aptDir = File(rootfs, "etc/apt/apt.conf.d")
+            aptDir.mkdirs()
+            writeAtomically(File(aptDir, "60eclipse-post-invoke"), APT_POST_INVOKE_CONF)
+        } catch (t: Throwable) {
+            warnings += "shebang shim repair not installed: ${t.message ?: t.javaClass.simpleName}"
+            return
+        }
+        val result = runSetupCommand("sh /usr/local/bin/eclipse-fix-shebangs", SHEBANG_REPAIR_TIMEOUT_MS)
+        if (result == null || result.exitCode != 0) {
+            warnings += "shebang shim repair did not run cleanly" +
+                (
+                    failureTail(result?.outputText(), lines = 1)
+                        ?.let { ": $it" } ?: ": the pass timed out"
+                )
         }
     }
 
@@ -2151,7 +2207,24 @@ open class UbuntuDistributionManager(
                 "# /usr/sbin or /sbin is what makes dpkg stop with \"'rm' not found in PATH or not",
                 "# executable\" the moment a maintainer script runs. Only the missing directories are",
                 "# appended, so a PATH arranged by hand keeps its order.",
-                "for dir in " + LINUX_PATH.split(":").joinToString(" ") + "; do",
+                "#",
+                "# The home-relative entries are what a \"it installed, why is the command not",
+                "# found\" session is missing: an installer that drops a binary under ~/.local/bin or",
+                "# ~/.opencode/bin publishes it by editing ~/.profile — which this rootfs does not",
+                "# ship for /home/ubuntu, and which a fake-root session with HOME pinned there",
+                "# would never read. Existing-only and existence-guarded, so they are appended",
+                "# exactly when there is something in them to find.",
+                "for dir in " +
+                    (
+                        LINUX_PATH.split(":") +
+                            listOf(
+                                "\$HOME/.local/bin",
+                                "\$HOME/.opencode/bin",
+                                "\$HOME/.cargo/bin",
+                                "\$HOME/.deno/bin",
+                            )
+                    ).joinToString(" ") + "; do",
+                "  [ -d \"\$dir\" ] || continue",
                 "  case \":\$PATH:\" in",
                 "    *\":\$dir:\"*) ;;",
                 "    *) PATH=\"\$PATH:\$dir\" ;;",
@@ -2159,6 +2232,78 @@ open class UbuntuDistributionManager(
                 "done",
                 "export PATH",
             ).joinToString("\n") + "\n"
+
+        /**
+         * The shebang-shim repair the app installs as `/usr/local/bin/eclipse-fix-shebangs`.
+         *
+         * Under this app's proot, a `#!/usr/bin/env <interp>` script in /usr/bin cannot be
+         * executed: the loader patch names the exec alias after the *script* while the binary it
+         * actually runs is the *interpreter* — and 26.04's interpreter for the env shebang is the
+         * uutils coreutils multi-call binary, which dispatches on the name it was executed under,
+         * so it sees "npm" where it expected "env" and dies with `coreutils: unknown program`.
+         * Every `npm install -g` shim is this bug wearing a different name.
+         *
+         * The repair does not touch the package's own files — dpkg owns /usr/bin, and a wrapper
+         * there would be clobbered by the next upgrade anyway. It writes /usr/local/bin wrappers
+         * that `exec` the resolved interpreter directly, which skips the broken shebang
+         * expansion entirely; /usr/local/bin precedes /usr/bin on every PATH this app sets, which
+         * is exactly why the same wrapper built by hand in the field worked. Wrappers carry a
+         * marker line, are never written over a file that does not carry it, and are removed
+         * when the /usr/bin entry they wrap is gone.
+         */
+        private val SHEBANG_REPAIR_SCRIPT =
+            listOf(
+                "#!/bin/sh",
+                "# eclipse-fix-shebangs — written by Eclipse. Idempotent; safe to re-run.",
+                "# Wraps /usr/bin entries whose \"#!/usr/bin/env <interp>\" shebang cannot run",
+                "# under this proot, by exec-ing the interpreter directly from /usr/local/bin.",
+                "MARKER=\"# eclipse-shebang-shim\"",
+                "DEST=/usr/local/bin",
+                "mkdir -p \"\$DEST\" 2>/dev/null || exit 0",
+                "",
+                "make_wrapper() {",
+                "    name=\$1; interp=\$2",
+                "    [ -n \"\$interp\" ] || return 0",
+                "    f=\"\$DEST/\$name\"",
+                "    # Never clobber a file this app did not write.",
+                "    if [ -e \"\$f\" ] && ! head -n 1 \"\$f\" 2>/dev/null | grep -q \"^\$MARKER\"; then",
+                "        return 0",
+                "    fi",
+                "    printf '%s\\n#!/bin/sh\\nexec %s /usr/bin/%s \"\$@\"\\n' \"\$MARKER\" \"\$interp\" \"\$name\" > \"\$f\" \\",
+                "        && chmod 0755 \"\$f\"",
+                "}",
+                "",
+                "for f in /usr/bin/*; do",
+                "    [ -f \"\$f\" ] || continue",
+                "    name=\${f##*/}",
+                "    first=\$(head -n 1 \"\$f\" 2>/dev/null) || continue",
+                "    case \"\$first\" in",
+                "        '#!/usr/bin/env node'*)   make_wrapper \"\$name\" \"\$(command -v node || true)\" ;;",
+                "        '#!/usr/bin/env nodejs'*) make_wrapper \"\$name\" \"\$(command -v nodejs || true)\" ;;",
+                "        '#!/usr/bin/env python3'*) make_wrapper \"\$name\" \"\$(command -v python3 || true)\" ;;",
+                "        '#!/usr/bin/env python'*)  make_wrapper \"\$name\" \"\$(command -v python || true)\" ;;",
+                "        '#!/usr/bin/env bash'*)   make_wrapper \"\$name\" \"\$(command -v bash || true)\" ;;",
+                "        '#!/usr/bin/env perl'*)   make_wrapper \"\$name\" \"\$(command -v perl || true)\" ;;",
+                "        '#!/usr/bin/env ruby'*)   make_wrapper \"\$name\" \"\$(command -v ruby || true)\" ;;",
+                "    esac",
+                "done",
+                "",
+                "# Drop wrappers whose /usr/bin entry is gone — the package was removed.",
+                "for f in \"\$DEST\"/*; do",
+                "    [ -f \"\$f\" ] || continue",
+                "    head -n 1 \"\$f\" 2>/dev/null | grep -q \"^\$MARKER\" || continue",
+                "    name=\${f##*/}",
+                "    [ -e \"/usr/bin/\$name\" ] || rm -f \"\$f\"",
+                "done",
+                "",
+                "# Refresh the linker cache so /usr/local/lib is live in ld.so.cache.",
+                "[ -x /usr/sbin/ldconfig ] && /usr/sbin/ldconfig 2>/dev/null",
+                "exit 0",
+            ).joinToString("\n") + "\n"
+
+        /** The apt hook that re-runs the shebang repair after every dpkg transaction. */
+        private const val APT_POST_INVOKE_CONF =
+            "DPkg::Post-Invoke { \"sh /usr/local/bin/eclipse-fix-shebangs || true\"; };\n"
 
         /**
          * The programs `dpkg` and the repair path need to exist *before* either can run: the shell
@@ -2266,6 +2411,9 @@ open class UbuntuDistributionManager(
                 "ca-certificates",
                 "cron",
                 "curl",
+                // The one binary every "what is this file" instinct reaches for, and the first
+                // missing-command surprise a bare base image hands a user who types it.
+                "file",
                 "git",
                 "htop",
                 "openssh-client",
@@ -2370,6 +2518,9 @@ open class UbuntuDistributionManager(
          * connection, and nothing like the base packages' forty-five.
          */
         private const val NPM_INSTALL_TIMEOUT_MS = 15 * 60_000L
+
+        /** One pass of the shebang shim repair: an in-guest shell loop over /usr/bin, not a download. */
+        private const val SHEBANG_REPAIR_TIMEOUT_MS = 2 * 60_000L
 
         /**
          * The whole NodeSource route in one budget: the `gnupg` install, the key, the source line,
