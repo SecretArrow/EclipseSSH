@@ -1356,10 +1356,11 @@ class UbuntuDistributionManagerTest {
             val report =
                 harness.distribution.setup(
                     onStep = { steps += it },
-                    accounts = listOf(
-                        LinuxAccountRequest("alice", "password1", sudo = true),
-                        LinuxAccountRequest("bob", "password2"),
-                    ),
+                    accounts =
+                        listOf(
+                            LinuxAccountRequest("alice", "password1", sudo = true),
+                            LinuxAccountRequest("bob", "password2"),
+                        ),
                 )
 
             assertThat(steps).contains(SetupStep.CREATE_ACCOUNTS)

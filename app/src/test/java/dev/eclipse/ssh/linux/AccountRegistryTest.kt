@@ -18,7 +18,9 @@ import java.nio.file.Files
 class AccountRegistryTest {
     /** A registry file of its own, in a temp directory of its own; absent until first written. */
     private fun registryFile(): File =
-        Files.createTempDirectory("account-registry-test").toFile()
+        Files
+            .createTempDirectory("account-registry-test")
+            .toFile()
             .apply { deleteOnExit() }
             .resolve("accounts.properties")
 
@@ -239,7 +241,9 @@ class AccountRegistryTest {
 
     /** A bare `etc/` directory: the tree [AccountRegistry.rederive] reads its files from. */
     private fun etcTree(): File =
-        Files.createTempDirectory("rederive-rootfs").toFile()
+        Files
+            .createTempDirectory("rederive-rootfs")
+            .toFile()
             .apply { deleteOnExit() }
             .also { File(it, "etc").mkdirs() }
 }

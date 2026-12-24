@@ -93,17 +93,18 @@ class AccountRegistry(
             val name = match.groupValues[1]
             byName.getOrPut(name) { mutableMapOf() }[match.groupValues[2]] = props.getProperty(key)
         }
-        return byName.mapNotNull { (name, fields) ->
-            val uid = fields["uid"]?.toIntOrNull() ?: return@mapNotNull null
-            val hash = fields["hash"] ?: return@mapNotNull null
-            GuestAccount(
-                username = name,
-                uid = uid,
-                sudo = fields["sudo"].toBooleanStrictOrNull() ?: false,
-                passwordHash = hash,
-                passwordSetDays = fields["days"]?.toIntOrNull() ?: LEGACY_ACCOUNT_DAYS,
-            )
-        }.sortedBy { it.username }
+        return byName
+            .mapNotNull { (name, fields) ->
+                val uid = fields["uid"]?.toIntOrNull() ?: return@mapNotNull null
+                val hash = fields["hash"] ?: return@mapNotNull null
+                GuestAccount(
+                    username = name,
+                    uid = uid,
+                    sudo = fields["sudo"].toBooleanStrictOrNull() ?: false,
+                    passwordHash = hash,
+                    passwordSetDays = fields["days"]?.toIntOrNull() ?: LEGACY_ACCOUNT_DAYS,
+                )
+            }.sortedBy { it.username }
     }
 
     /** One account by name, or null. */
@@ -230,32 +231,34 @@ class AccountRegistry(
         val groups = readLines(File(rootfs, "etc/group"))
         // name -> the shadow line's fields, for the accounts that have one.
         val shadowByname =
-            shadow.mapNotNull { line ->
-                val fields = line.split(":")
-                val name = fields.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-                name to fields
-            }.toMap()
+            shadow
+                .mapNotNull { line ->
+                    val fields = line.split(":")
+                    val name = fields.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                    name to fields
+                }.toMap()
         // The member lists of the two elevation groups, for the sudo flag.
         val sudoMembers = membersOf(groups, "sudo")
         val wheelMembers = membersOf(groups, "wheel")
-        return passwd.mapNotNull { line ->
-            val fields = line.split(":")
-            val name = fields.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val uid = fields.getOrNull(2)?.toIntOrNull() ?: return@mapNotNull null
-            if (uid < MIN_GUEST_UID) return@mapNotNull null
-            val shadowFields = shadowByname[name] ?: return@mapNotNull null
-            val hash = shadowFields.getOrNull(1).orEmpty()
-            // A real hash starts with `$`; the locked markers (`*`, `!`, empty) do not.
-            if (!hash.startsWith("$")) return@mapNotNull null
-            val days = shadowFields.getOrNull(2)?.toIntOrNull() ?: LEGACY_ACCOUNT_DAYS
-            GuestAccount(
-                username = name,
-                uid = uid,
-                sudo = name in sudoMembers || name in wheelMembers,
-                passwordHash = hash,
-                passwordSetDays = days,
-            )
-        }.sortedBy { it.username }
+        return passwd
+            .mapNotNull { line ->
+                val fields = line.split(":")
+                val name = fields.getOrNull(0)?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+                val uid = fields.getOrNull(2)?.toIntOrNull() ?: return@mapNotNull null
+                if (uid < MIN_GUEST_UID) return@mapNotNull null
+                val shadowFields = shadowByname[name] ?: return@mapNotNull null
+                val hash = shadowFields.getOrNull(1).orEmpty()
+                // A real hash starts with `$`; the locked markers (`*`, `!`, empty) do not.
+                if (!hash.startsWith("$")) return@mapNotNull null
+                val days = shadowFields.getOrNull(2)?.toIntOrNull() ?: LEGACY_ACCOUNT_DAYS
+                GuestAccount(
+                    username = name,
+                    uid = uid,
+                    sudo = name in sudoMembers || name in wheelMembers,
+                    passwordHash = hash,
+                    passwordSetDays = days,
+                )
+            }.sortedBy { it.username }
     }
 
     /** The member names of [group] in a `/etc/group` body, or empty when the group is absent. */

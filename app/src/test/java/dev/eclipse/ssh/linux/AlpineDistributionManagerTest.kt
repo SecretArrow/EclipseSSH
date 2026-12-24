@@ -80,15 +80,17 @@ class AlpineDistributionManagerTest {
             val steps = mutableListOf<SetupStep>()
             harness.distribution.setup(
                 onStep = { steps += it },
-                accounts = listOf(
-                    LinuxAccountRequest("alice", "password1", sudo = true),
-                    LinuxAccountRequest("bob", "password2"),
-                ),
+                accounts =
+                    listOf(
+                        LinuxAccountRequest("alice", "password1", sudo = true),
+                        LinuxAccountRequest("bob", "password2"),
+                    ),
             )
 
             assertThat(steps).contains(SetupStep.CREATE_ACCOUNTS)
             assertThat(harness.accountRegistry.list().map { it.username })
-                .containsExactly("alice", "bob").inOrder()
+                .containsExactly("alice", "bob")
+                .inOrder()
 
             val rootfs = harness.runtime.rootfsDir
             // The guest's own line: /bin/sh, the shell the minirootfs ships.

@@ -1734,21 +1734,20 @@ class LinuxUserspaceManager(
     suspend fun setPassword(
         username: String,
         password: String,
-    ) =
-        transition.withLock {
-            requireInstalledForAccounts()
-            requirePasswordLength(password)
-            storage.acquireInstallLock(distro.id, "accounts")
-            try {
-                val hash = PasswordHasher.hash(password)
-                check(accountRegistry.setPassword(username, hash, daysSinceEpoch())) {
-                    "no guest account '$username' is registered"
-                }
-                reprojectAccounts()
-            } finally {
-                storage.releaseInstallLock()
+    ) = transition.withLock {
+        requireInstalledForAccounts()
+        requirePasswordLength(password)
+        storage.acquireInstallLock(distro.id, "accounts")
+        try {
+            val hash = PasswordHasher.hash(password)
+            check(accountRegistry.setPassword(username, hash, daysSinceEpoch())) {
+                "no guest account '$username' is registered"
             }
+            reprojectAccounts()
+        } finally {
+            storage.releaseInstallLock()
         }
+    }
 
     /**
      * Turns a guest account's elevation on or off: the registry flag, and the projection that puts
@@ -1762,19 +1761,18 @@ class LinuxUserspaceManager(
     suspend fun setSudo(
         username: String,
         enabled: Boolean,
-    ) =
-        transition.withLock {
-            requireInstalledForAccounts()
-            storage.acquireInstallLock(distro.id, "accounts")
-            try {
-                check(accountRegistry.setSudo(username, enabled)) {
-                    "no guest account '$username' is registered"
-                }
-                reprojectAccounts()
-            } finally {
-                storage.releaseInstallLock()
+    ) = transition.withLock {
+        requireInstalledForAccounts()
+        storage.acquireInstallLock(distro.id, "accounts")
+        try {
+            check(accountRegistry.setSudo(username, enabled)) {
+                "no guest account '$username' is registered"
             }
+            reprojectAccounts()
+        } finally {
+            storage.releaseInstallLock()
         }
+    }
 
     /**
      * The registry's accounts, sorted by username — what the management screen lists. A plain read

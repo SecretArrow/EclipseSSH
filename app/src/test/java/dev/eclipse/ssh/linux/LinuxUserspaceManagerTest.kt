@@ -1429,10 +1429,11 @@ class LinuxUserspaceManagerTest {
 
             val report =
                 harness.manager.install(
-                    accounts = listOf(
-                        LinuxAccountRequest("alice", "password1", sudo = true),
-                        LinuxAccountRequest("bob", "password2"),
-                    ),
+                    accounts =
+                        listOf(
+                            LinuxAccountRequest("alice", "password1", sudo = true),
+                            LinuxAccountRequest("bob", "password2"),
+                        ),
                 )
 
             assertThat(harness.manager.state.value).isEqualTo(LinuxUserspaceState.Stopped)
@@ -1503,12 +1504,17 @@ class LinuxUserspaceManagerTest {
             )
 
             // The damage the registry exists for: the account file the archive carries is gone.
-            harness.installer.rootfsDir.resolve("etc/passwd").delete()
+            harness.installer.rootfsDir
+                .resolve("etc/passwd")
+                .delete()
 
             val report = harness.manager.repair()
 
             assertThat(harness.manager.state.value).isEqualTo(LinuxUserspaceState.Stopped)
-            val passwd = harness.installer.rootfsDir.resolve("etc/passwd").readText()
+            val passwd =
+                harness.installer.rootfsDir
+                    .resolve("etc/passwd")
+                    .readText()
             // The archive's copy came back ...
             assertThat(passwd).contains("root:x:0:0:root:/root:/bin/bash")
             assertThat(passwd).contains("daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin")
@@ -1516,8 +1522,11 @@ class LinuxUserspaceManagerTest {
             assertThat(passwd).contains("ubuntu:x:10150:10150:Ubuntu:/home/ubuntu:/bin/bash")
             // ... and the registry put the guest back.
             assertThat(passwd).contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/bash")
-            assertThat(harness.installer.rootfsDir.resolve("etc/group").readText())
-                .contains("sudo:x:27:alice")
+            assertThat(
+                harness.installer.rootfsDir
+                    .resolve("etc/group")
+                    .readText(),
+            ).contains("sudo:x:27:alice")
             assertThat(
                 report.warnings.any { it.contains("restored") && it.contains("etc/passwd") },
             ).isTrue()

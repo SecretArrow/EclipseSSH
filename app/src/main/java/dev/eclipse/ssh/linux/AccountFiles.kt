@@ -227,8 +227,7 @@ internal fun readPasswdUids(rootfs: File): Set<Int> =
         .mapNotNull { it.split(":").getOrNull(2)?.toIntOrNull() }
         .toSet()
 
-private fun readLines(file: File): List<String> =
-    if (file.isFile) runCatching { file.readLines() }.getOrDefault(emptyList()) else emptyList()
+private fun readLines(file: File): List<String> = if (file.isFile) runCatching { file.readLines() }.getOrDefault(emptyList()) else emptyList()
 
 // ---------------------------------------------------------------------------
 // The projection.

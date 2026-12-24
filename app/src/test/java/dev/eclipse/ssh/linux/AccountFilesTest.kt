@@ -49,7 +49,9 @@ class AccountFilesTest {
      * accounts answer another test's questions.
      */
     private fun registryFile(): File =
-        Files.createTempDirectory("account-registry").toFile()
+        Files
+            .createTempDirectory("account-registry")
+            .toFile()
             .apply { deleteOnExit() }
             .resolve("accounts.properties")
 

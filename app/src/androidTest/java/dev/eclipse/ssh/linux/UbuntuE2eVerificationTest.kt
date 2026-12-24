@@ -102,7 +102,9 @@ class UbuntuE2eVerificationTest {
 
     /** The accounts the driver passed, or empty when the run asked for none. */
     private val e2eAccounts: List<E2eGuestAccount> by lazy {
-        arguments.getString("e2eAccounts").orEmpty()
+        arguments
+            .getString("e2eAccounts")
+            .orEmpty()
             .split(",")
             .filter { it.isNotBlank() }
             .map { record ->
@@ -147,10 +149,11 @@ class UbuntuE2eVerificationTest {
             // checkNotNull rather than check(x != null): it returns the line, so the
             // reads below need no smart cast, and it is the spelling this file's
             // session() helper already uses for "the answer must be there".
-            val shadowLine = checkNotNull(shadow.firstOrNull { it.startsWith("$name:") }) {
-                "ACCOUNTS stage: /etc/shadow has no line for '$name' - the password was never " +
-                    "hashed into it"
-            }
+            val shadowLine =
+                checkNotNull(shadow.firstOrNull { it.startsWith("$name:") }) {
+                    "ACCOUNTS stage: /etc/shadow has no line for '$name' - the password was never " +
+                        "hashed into it"
+                }
             // The hash field is the second one, and the shape is the whole point: a
             // hash pam_unix cannot verify fails silently the first time the guest
             // checks one, so the shape is asserted here rather than left to a
@@ -166,10 +169,16 @@ class UbuntuE2eVerificationTest {
                 "ACCOUNTS stage: the rootfs has no home for '$name'"
             }
             if (account.sudo) {
-                val sudoLine = checkNotNull(group.firstOrNull { it.startsWith("sudo:") }) {
-                    "ACCOUNTS stage: /etc/group has no sudo line for the elevated guest '$name'"
-                }
-                val members = sudoLine.split(":").getOrNull(3).orEmpty().split(",")
+                val sudoLine =
+                    checkNotNull(group.firstOrNull { it.startsWith("sudo:") }) {
+                        "ACCOUNTS stage: /etc/group has no sudo line for the elevated guest '$name'"
+                    }
+                val members =
+                    sudoLine
+                        .split(":")
+                        .getOrNull(3)
+                        .orEmpty()
+                        .split(",")
                 check(members.contains(name)) {
                     "ACCOUNTS stage: '$name' is not in the sudo group's members: ${sudoLine.take(120)}"
                 }

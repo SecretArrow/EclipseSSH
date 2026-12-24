@@ -14,6 +14,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.google.common.truth.Truth.assertThat
 import dev.eclipse.ssh.EclipseApp
+import dev.eclipse.ssh.di.LinuxUserspaceGraph
+import dev.eclipse.ssh.di.LinuxUserspaceGraphProvider
 import dev.eclipse.ssh.linux.LinuxAccountRequest
 import dev.eclipse.ssh.linux.LinuxProcessManager
 import dev.eclipse.ssh.linux.LinuxUserspaceManager
@@ -26,8 +28,6 @@ import dev.eclipse.ssh.linux.TestTarballs
 import dev.eclipse.ssh.linux.UbuntuDistributionManager
 import dev.eclipse.ssh.linux.UserspaceDiagnostics
 import dev.eclipse.ssh.linux.fakeNativeLibraryDir
-import dev.eclipse.ssh.di.LinuxUserspaceGraph
-import dev.eclipse.ssh.di.LinuxUserspaceGraphProvider
 import dev.eclipse.ssh.presentation.linux.LinuxUserspaceController
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi

@@ -580,9 +580,10 @@ class AlpineDistributionManager(
      * the Ubuntu manager's is; a request that arrives without one is refused by name.
      */
     private fun createGuestAccounts(requests: List<LinuxAccountRequest>) {
-        val registry = checkNotNull(accountRegistry) {
-            "guest accounts were requested but this manager was built without an account registry"
-        }
+        val registry =
+            checkNotNull(accountRegistry) {
+                "guest accounts were requested but this manager was built without an account registry"
+            }
         val created = prepareAccounts(rootfs, registry, requests)
         AccountFiles.project(rootfs, registry.list(), sudoGroup, sudoGroupGid, guestShell)
         diagnostics.record(
