@@ -1075,6 +1075,7 @@ private fun describeSetupStep(
             SetupStep.CONFIGURE_APT -> "Configuring package sources"
             SetupStep.UPDATE_PACKAGES -> "Updating package lists"
             SetupStep.INSTALL_BASE_PACKAGES -> "Installing the base packages"
+            SetupStep.CREATE_ACCOUNTS -> "Creating the guest accounts"
             SetupStep.INSTALL_EXTRA_PACKAGES -> "Installing the extra packages"
             SetupStep.VERIFY -> "Verifying"
         }
