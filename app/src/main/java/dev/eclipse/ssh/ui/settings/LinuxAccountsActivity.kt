@@ -342,9 +342,10 @@ internal fun ChangePasswordDialog(
         Surface(
             shape = MaterialTheme.shapes.extraLarge,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
         ) {
             ChangePasswordForm(username = username, onDismiss = onDismiss, onSubmit = onSubmit)
         }
