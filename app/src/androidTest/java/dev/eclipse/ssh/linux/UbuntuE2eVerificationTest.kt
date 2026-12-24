@@ -38,6 +38,14 @@ import java.util.concurrent.TimeUnit
  * `-e e2ePhase read`: run AFTER `am force-stop` + relaunch — reads the markers back, proving
  * the rootfs and workspace survived the app process dying, which is the persistence acceptance
  * criterion (a reboot of the *device* is the same on-disk fact and needs no separate test).
+ *
+ * `-e e2eAccounts name:password:elevation,…`: the guest accounts the driver drove the install
+ * dialog's form with. When the argument is present, the write phase also proves the install's
+ * account output — the registry file, the three `/etc` lines, the `$6$` hashes, the homes, the
+ * elevation group's members — and the read phase proves the same files survived the restart.
+ * The checks live in the existing phase's tests rather than in tests of their own: this class
+ * is excluded from the ordinary suite by the arg gate above, and its method count is a figure
+ * the documentation owns, so an assertion that rides an existing test moves no figure.
  */
 @RunWith(AndroidJUnit4::class)
 class UbuntuE2eVerificationTest {
@@ -77,6 +85,96 @@ class UbuntuE2eVerificationTest {
 
     private fun assumeReadPhase() {
         assumeTrue("read" == arguments.getString("e2ePhase"))
+    }
+
+    /**
+     * One guest account the driver asked the install dialog to create, as the
+     * `-e e2eAccounts` argument carries it: `username:password:elevation`
+     * records, comma-separated. The driver drives the dialog's account form
+     * with these, so the accounts asserted here are the ones a user's taps
+     * would have created — the same expectation on both sides of the wire.
+     */
+    private data class E2eGuestAccount(
+        val username: String,
+        val password: String,
+        val sudo: Boolean,
+    )
+
+    /** The accounts the driver passed, or empty when the run asked for none. */
+    private val e2eAccounts: List<E2eGuestAccount> by lazy {
+        arguments.getString("e2eAccounts").orEmpty()
+            .split(",")
+            .filter { it.isNotBlank() }
+            .map { record ->
+                val fields = record.split(":")
+                check(fields.size == 3) {
+                    "ACCOUNTS stage: the e2eAccounts record '$record' is not username:password:elevation"
+                }
+                E2eGuestAccount(fields[0], fields[1], fields[2] == "sudo")
+            }
+    }
+
+    /**
+     * The accounts the install was asked for, as facts on disk: the registry
+     * file holds each one, and the rootfs carries its `/etc/passwd`, `/etc/group`
+     * and `/etc/shadow` lines and its home. Read straight from the files — this
+     * runs in the app's own process, which is the only one that can see them:
+     * the driver has no root on the emulator, and the rootfs lives under the
+     * app's `filesDir`. The sudo guest's membership is checked against the
+     * family's elevation group (`sudo` on the apt family this pipeline installs),
+     * because that line is what the guest's tools read.
+     */
+    private fun assertGuestAccountsProjected() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val registry = File(context.filesDir, "linux/accounts.properties")
+        check(registry.isFile) {
+            "ACCOUNTS stage: the registry file ${registry.path} does not exist - the accounts the " +
+                "install was asked for were never registered"
+        }
+        val registryLines = registry.readLines()
+        val rootfs = graph.runtime.rootfsDir
+        val passwd = File(rootfs, "etc/passwd").readLines()
+        val shadow = File(rootfs, "etc/shadow").readLines()
+        val group = File(rootfs, "etc/group").readLines()
+        for (account in e2eAccounts) {
+            val name = account.username
+            check(registryLines.any { it.startsWith("account.$name.uid=") }) {
+                "ACCOUNTS stage: the registry holds no uid for '$name'"
+            }
+            check(passwd.any { it.startsWith("$name:") }) {
+                "ACCOUNTS stage: /etc/passwd has no line for '$name'"
+            }
+            // checkNotNull rather than check(x != null): it returns the line, so the
+            // reads below need no smart cast, and it is the spelling this file's
+            // session() helper already uses for "the answer must be there".
+            val shadowLine = checkNotNull(shadow.firstOrNull { it.startsWith("$name:") }) {
+                "ACCOUNTS stage: /etc/shadow has no line for '$name' - the password was never " +
+                    "hashed into it"
+            }
+            // The hash field is the second one, and the shape is the whole point: a
+            // hash pam_unix cannot verify fails silently the first time the guest
+            // checks one, so the shape is asserted here rather than left to a
+            // login nobody can automate (see suReachesTheTargetAccount).
+            val hash = shadowLine.split(":").getOrNull(1).orEmpty()
+            check(hash.startsWith("\$6\$")) {
+                "ACCOUNTS stage: '$name's shadow hash is not SHA-512 crypt (\$6\$): ${hash.take(40)}"
+            }
+            check(group.any { it.startsWith("$name:") }) {
+                "ACCOUNTS stage: /etc/group has no private group line for '$name'"
+            }
+            check(File(rootfs, "home/$name").isDirectory) {
+                "ACCOUNTS stage: the rootfs has no home for '$name'"
+            }
+            if (account.sudo) {
+                val sudoLine = checkNotNull(group.firstOrNull { it.startsWith("sudo:") }) {
+                    "ACCOUNTS stage: /etc/group has no sudo line for the elevated guest '$name'"
+                }
+                val members = sudoLine.split(":").getOrNull(3).orEmpty().split(",")
+                check(members.contains(name)) {
+                    "ACCOUNTS stage: '$name' is not in the sudo group's members: ${sudoLine.take(120)}"
+                }
+            }
+        }
     }
 
     /**
@@ -134,6 +232,13 @@ class UbuntuE2eVerificationTest {
         val state = manager.state.value
         check(state is LinuxUserspaceState.Stopped) {
             "STATE stage: expected Stopped (installed and health-probed), was $state"
+        }
+        // The install's other output, when the driver asked for accounts: the
+        // registry holds them and the rootfs carries their lines and homes.
+        // Gated on the argument's presence, so an install asked for no accounts
+        // runs exactly the state check it always did.
+        if (e2eAccounts.isNotEmpty()) {
+            assertGuestAccountsProjected()
         }
     }
 
@@ -306,11 +411,45 @@ class UbuntuE2eVerificationTest {
         assumeWritePhase()
         val asRoot = sessionSucceeds("su root -c 'id -u'").answerLine()
         check(asRoot == "0") { "SU stage: 'su root -c id -u' answered '$asRoot', expected 0" }
-        // And the way back down to the account that owns every file, which is the only other
-        // identity this rootfs has: the app's own uid, registered as `ubuntu`.
+        // And the way back down to the account that owns every file: the app's own uid,
+        // registered as `ubuntu`. The guest accounts the driver asked the install for are
+        // checked further down - proot identities, not kernel ones.
         val asUbuntu = sessionSucceeds("su ubuntu -c 'whoami'").answerLine()
         check(asUbuntu == "ubuntu") {
             "SU stage: 'su ubuntu -c whoami' answered '$asUbuntu', expected 'ubuntu'"
+        }
+        // The guest accounts the driver asked the install for are reachable the
+        // same way — and the exec path is the one that proves the accounts are
+        // real inside the guest, not just on paper: `id` reads them out of
+        // /etc/passwd, `getent` reads the elevation group out of /etc/group, and
+        // `su` reaches each one. No password is asked for any of them, because
+        // the session is fake root and the su PAM stack lets an effective uid of
+        // 0 through (pam_rootok) — the same reason the two checks above need
+        // none. A password-prompting su is deliberately NOT automated here: the
+        // prompt is the fragile part, and the fact worth proving is that the
+        // account is reachable at all.
+        if (e2eAccounts.isNotEmpty()) {
+            for (account in e2eAccounts) {
+                val name = account.username
+                val id = sessionSucceeds("id $name")
+                check(name in id) {
+                    "ACCOUNTS stage: 'id $name' does not report the account: ${id.take(300)}"
+                }
+                val asGuest = sessionSucceeds("su $name -c 'whoami'").answerLine()
+                check(asGuest == name) {
+                    "SU stage: 'su $name -c whoami' answered '$asGuest', expected '$name'"
+                }
+            }
+            val elevated = e2eAccounts.filter { it.sudo }
+            if (elevated.isNotEmpty()) {
+                val sudoGroup = sessionSucceeds("getent group sudo")
+                for (account in elevated) {
+                    check(account.username in sudoGroup) {
+                        "ACCOUNTS stage: 'getent group sudo' does not list the elevated guest " +
+                            "'${account.username}': ${sudoGroup.take(300)}"
+                    }
+                }
+            }
         }
     }
 
@@ -442,6 +581,15 @@ class UbuntuE2eVerificationTest {
         val workspace = sessionSucceeds("cat /home/ubuntu/workspace/e2e-marker.txt")
         check("workspace-test" in workspace) {
             "PERSISTENCE stage: the workspace marker did not survive the app restart: ${workspace.take(500)}"
+        }
+        // The accounts survive the same restart. The registry is worth naming
+        // here specifically: it lives OUTSIDE the rootfs (filesDir/linux/,
+        // beside state.properties), so the two markers above — one inside the
+        // rootfs tree, one in the workspace — do not cover it. If the registry
+        // or the projected files did not survive, the userspace would come back
+        // without the logins the install created.
+        if (e2eAccounts.isNotEmpty()) {
+            assertGuestAccountsProjected()
         }
     }
 
