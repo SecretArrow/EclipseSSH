@@ -6,8 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -46,11 +46,11 @@ import java.time.Duration
  * contract with the manager is pinned by the controller's suite, and the wiring from these
  * callbacks to it is one line per operation in the activity.
  *
- * A Compose dialog is exactly what `waitForIdle` cannot settle — the reason
- * [dev.eclipse.ssh.ShortcutBarActivityRobolectricTest] and the forward-form suite pump by hand —
- * so every dialog claim here reads the tree through [pumpUntil], and each dialog stage gets its
- * own test method: `setContent` composes one frame per rule, and a field typed into twice is a
- * field appended to, not a field replaced.
+ * A Compose dialog that holds text fields never settles `waitForIdle` under Robolectric — the
+ * class doc of [dev.eclipse.ssh.PinLockActivityRobolectricTest] says as much — so the password
+ * tests compose [ChangePasswordForm], the form the dialog wraps, directly: the window around it is
+ * chrome, and the form is every interactive claim. A dialog without fields settles, and the
+ * deletion tests assert theirs as composed.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(application = EclipseApp::class, sdk = [35], qualifiers = "w411dp-h891dp-xhdpi")
@@ -199,55 +199,53 @@ class LinuxAccountsManagementRobolectricTest {
         assertThat(deletes).containsExactly("alice")
     }
 
-    /** A password below the core's floor is named under the field, and the Change button stays down. */
+    /**
+     * A password below the core's floor is named under the field, and the Change button stays down.
+     *
+     * Composed as the form, not the dialog window: a window holding text fields never settles
+     * `waitForIdle`, and the form is the interactive subject the window wraps.
+     */
     @Test
     fun theChangePasswordDialogRefusesAShortPassword() {
         compose.setContent {
-            ChangePasswordDialog(
+            ChangePasswordForm(
                 username = "alice",
                 onDismiss = { },
                 onSubmit = { },
             )
         }
-        awaitText("Change the password for alice", describe = { "the dialog never composed" })
+        compose.waitForIdle()
+        compose.onNodeWithText("Change the password for alice").assertIsDisplayed()
 
         typeInto("New password", "short")
         typeInto("Confirm password", "short")
-        awaitText(shortPassword, describe = { "the short password was not named" })
 
-        // The error text's existence is the awaitText above; the button's state is fetched, not
-        // asserted into idleness — a focused field in a dialog window never stops blinking its
-        // cursor, and waitForIdle never settles on that (the PIN suite's pumpUntil is the shape).
-        pumpUntil(describe = { "the Change button never went down for a short password" }) {
-            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isEmpty()
-        }
+        compose.onNodeWithText(shortPassword).assertIsDisplayed()
+        compose.onNodeWithText("Change").assertIsNotEnabled()
     }
 
     /** A confirmation that does not match is named, and the Change button stays down. */
     @Test
     fun theChangePasswordDialogRefusesAMismatchedConfirmation() {
         compose.setContent {
-            ChangePasswordDialog(
+            ChangePasswordForm(
                 username = "alice",
                 onDismiss = { },
                 onSubmit = { },
             )
         }
-        awaitText("Change the password for alice", describe = { "the dialog never composed" })
+        compose.waitForIdle()
+        compose.onNodeWithText("Change the password for alice").assertIsDisplayed()
 
         typeInto("New password", "password1")
         typeInto("Confirm password", "password2")
-        awaitText(mismatchedConfirm, describe = { "the mismatch was not named" })
 
-        // Fetched, not asserted into idleness — the same reason the short-password case gives:
-        // the dialog's focused field blinks forever, and waitForIdle never settles on that.
-        pumpUntil(describe = { "the Change button never went down for a mismatched confirmation" }) {
-            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isEmpty()
-        }
+        compose.onNodeWithText(mismatchedConfirm).assertIsDisplayed()
+        compose.onNodeWithText("Change").assertIsNotEnabled()
     }
 
     /**
-     * Once both fields clear the rules the dialog hands the password out — the one tap that
+     * Once both fields clear the rules the form hands the password out — the one tap that
      * carries plaintext, and the harness is where it lands, exactly as the controller's call would
      * receive it.
      */
@@ -255,26 +253,24 @@ class LinuxAccountsManagementRobolectricTest {
     fun theChangePasswordDialogOffersChangeOnceBothFieldsAreValid() {
         var submitted: String? = null
         compose.setContent {
-            ChangePasswordDialog(
+            ChangePasswordForm(
                 username = "alice",
                 onDismiss = { },
                 onSubmit = { submitted = it },
             )
         }
-        awaitText("Change the password for alice", describe = { "the dialog never composed" })
+        compose.waitForIdle()
+        compose.onNodeWithText("Change the password for alice").assertIsDisplayed()
 
         typeInto("New password", "password1")
         typeInto("Confirm password", "password1")
 
-        // Both fields clear the rules: the button arms. Its arming is pumped-and-fetched rather
-        // than waited into idleness — a focused field in a dialog window never stops blinking its
-        // cursor, and waitForIdle never settles on that (the PIN suite's tapSave is the shape).
-        pumpUntil(describe = { "the Change button never armed with both fields valid" }) {
-            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-        }
-        // The tap is the one that carries the plaintext out of the dialog.
+        // Both fields clear the rules: the button is armed, and the tap is the one that carries
+        // the plaintext out — the form hands it to the harness exactly as the controller's call
+        // would receive it.
+        compose.onNodeWithText("Change").assertIsEnabled()
         compose.onNodeWithText("Change").performClick()
-        pumpUntil(describe = { "the tap never reached the harness" }) { submitted != null }
+        compose.waitForIdle()
 
         assertThat(submitted).isEqualTo("password1")
     }

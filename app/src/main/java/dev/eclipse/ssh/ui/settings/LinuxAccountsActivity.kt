@@ -323,6 +323,31 @@ internal fun ChangePasswordDialog(
     onDismiss: () -> Unit,
     onSubmit: (String) -> Unit,
 ) {
+    // The window is chrome; the form inside it is the whole interactive subject — fields, rules
+    // and buttons — and it is a composable of its own for one reason a Robolectric suite can
+    // state plainly: a dialog window that holds text fields never settles waitForIdle (the class
+    // doc of PinLockActivityRobolectricTest says as much), so the suite composes the form the way
+    // this dialog does, and what the window adds around it is a dismissal path.
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        text = { ChangePasswordForm(username = username, onDismiss = onDismiss, onSubmit = onSubmit) },
+    )
+}
+
+/**
+ * The change-password form: the two fields, the rules between them, and the two buttons.
+ *
+ * [ChangePasswordDialog] wraps this in the window; the suite composes it directly. The header
+ * names the account because the form is also the confirmation that the tap is changing *this*
+ * account's password, and the buttons sit at the end of the body — where a dialog's own buttons
+ * sit — so the form reads as a dialog's content whether it is in one or not.
+ */
+@Composable
+internal fun ChangePasswordForm(
+    username: String,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit,
+) {
     var password by remember { mutableStateOf("") }
     var confirm by remember { mutableStateOf("") }
     val passwordProblem = passwordError(password)
@@ -332,50 +357,48 @@ internal fun ChangePasswordDialog(
             confirm.isNotBlank() &&
             passwordProblem == null &&
             confirmProblem == null
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Change the password for $username") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(
-                    value = password,
-                    onValueChange = { password = it },
-                    label = { Text("New password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    isError = passwordProblem != null,
-                    supportingText = {
-                        if (passwordProblem != null) {
-                            Text(passwordProblem, style = MaterialTheme.typography.labelSmall)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = confirm,
-                    onValueChange = { confirm = it },
-                    label = { Text("Confirm password") },
-                    singleLine = true,
-                    visualTransformation = PasswordVisualTransformation(),
-                    isError = confirmProblem != null,
-                    supportingText = {
-                        if (confirmProblem != null) {
-                            Text(confirmProblem, style = MaterialTheme.typography.labelSmall)
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
-        },
-        confirmButton = {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Change the password for $username",
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        OutlinedTextField(
+            value = password,
+            onValueChange = { password = it },
+            label = { Text("New password") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            isError = passwordProblem != null,
+            supportingText = {
+                if (passwordProblem != null) {
+                    Text(passwordProblem, style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = confirm,
+            onValueChange = { confirm = it },
+            label = { Text("Confirm password") },
+            singleLine = true,
+            visualTransformation = PasswordVisualTransformation(),
+            isError = confirmProblem != null,
+            supportingText = {
+                if (confirmProblem != null) {
+                    Text(confirmProblem, style = MaterialTheme.typography.labelSmall)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
             TextButton(
                 onClick = { onSubmit(password) },
                 enabled = ready,
                 modifier = Modifier.semantics { contentDescription = "Change the password" },
             ) { Text("Change") }
-        },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-    )
+        }
+    }
 }
 
 /**
