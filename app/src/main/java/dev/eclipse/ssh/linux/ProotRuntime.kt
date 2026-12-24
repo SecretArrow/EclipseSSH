@@ -331,6 +331,13 @@ class ProotRuntime(
             // is the fork's own app's cache — unwritable here, which silently disabled the
             // diagnostic; see linux/proot-patches/0002). One line per event, append-only, small.
             "PROOT_SIGSYS_LOG=${sigsysLogFile.absolutePath}",
+            // Off. The fork's F2FS stale-lstat workaround answers ENOENT for any name its readdir
+            // of the parent does not list, and a fast deep extraction — an npm or dpkg unpacking
+            // hundreds of members into node_modules — is exactly the workload whose directory
+            // listings lag, so the workaround fabricated "Cannot mkdir: No such file or
+            // directory" for parents that existed and killed installs that were succeeding. The
+            // stale-lstat data it guards against is rare and cosmetic next to that.
+            "PROOT_F2FS_WORKAROUND=0",
             // Family-conventional values, not Android's. HOME is pinned here rather than left to the
             // login shell: the session is fake root, whose /etc/passwd home is /root, and the app's
             // whole file model — the workspace, the editor, SFTP — lives under the unprivileged

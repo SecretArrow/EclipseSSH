@@ -97,6 +97,21 @@ class ProotRuntimeExecModelTest {
     }
 
     /**
+     * The F2FS workaround is off for every child: it fabricates ENOENT for names its readdir of
+     * the parent has not caught up with, which is exactly what killed deep npm/dpkg unpacks with
+     * "Cannot mkdir: No such file or directory" on parents that existed.
+     */
+    @Test
+    fun `every child runs with the F2FS workaround disabled`() {
+        val runtime = runtime()
+
+        runtime.spawnSession(rows = 24, columns = 80)
+
+        val envp = spawner.spawns.single().envp
+        assertThat(envp).contains("PROOT_F2FS_WORKAROUND=0")
+    }
+
+    /**
      * A scripted command is fake root too, and rides as `bash --login -c`.
      *
      * One builder serves both paths, which is the point: the pipeline needed `-0` for dpkg's
