@@ -284,14 +284,15 @@ internal object AccountFiles {
         sudoGroupGid: Int,
         shell: String,
     ): Boolean {
-        var changed = false
-        changed |= projectPasswd(rootfs, accounts, shell)
-        changed |= projectGroup(rootfs, accounts, sudoGroup, sudoGroupGid)
-        changed |= projectShadow(rootfs, accounts)
+        // All three projections run before the results combine: `||` short-circuits, and Kotlin
+        // has no `|=` — the val-then-OR shape is what says "run everything, then combine" here.
+        val passwdChanged = projectPasswd(rootfs, accounts, shell)
+        val groupChanged = projectGroup(rootfs, accounts, sudoGroup, sudoGroupGid)
+        val shadowChanged = projectShadow(rootfs, accounts)
         for (account in accounts) {
             projectHome(rootfs, account)
         }
-        return changed
+        return passwdChanged || groupChanged || shadowChanged
     }
 
     /**
@@ -307,13 +308,12 @@ internal object AccountFiles {
         username: String,
         sudoGroup: String,
     ): Boolean {
-        var changed = false
-        changed |= dropLineFromFile(File(rootfs, "etc/passwd"), "$username:")
-        changed |= dropLineFromFile(File(rootfs, "etc/shadow"), "$username:")
-        changed |= dropAccountFromGroup(rootfs, username, sudoGroup)
+        val passwdRemoved = dropLineFromFile(File(rootfs, "etc/passwd"), "$username:")
+        val shadowRemoved = dropLineFromFile(File(rootfs, "etc/shadow"), "$username:")
+        val groupRemoved = dropAccountFromGroup(rootfs, username, sudoGroup)
         val home = File(rootfs, "home/$username")
-        if (home.exists() && deleteTreeNoFollow(home)) changed = true
-        return changed
+        val homeRemoved = home.exists() && deleteTreeNoFollow(home)
+        return passwdRemoved || shadowRemoved || groupRemoved || homeRemoved
     }
 
     private fun projectPasswd(

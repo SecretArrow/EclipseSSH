@@ -188,7 +188,7 @@ class LinuxAccountsActivity : SettingsDestinationActivity() {
                     } else {
                         "The guest accounts live inside the installed userspace. Install one from " +
                             "'Linux on this device' — or bring this one back to a settled state — " +
-                            "and its accounts will be managed here.",
+                            "and its accounts will be managed here."
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

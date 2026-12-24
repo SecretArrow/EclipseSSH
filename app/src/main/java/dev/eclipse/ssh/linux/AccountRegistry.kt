@@ -51,7 +51,7 @@ data class LinuxAccountRequest(
  *
  * The rootfs's `/etc/passwd`, `/etc/group` and `/etc/shadow` are a *projection* of this registry,
  * not the other way round. That inversion is the whole design: the repair ladder's deepest rungs
- * rewrite the base system from the archive, and the archive's `/etc/*` carries no trace of the
+ * rewrite the base system from the archive, and the archive's `/etc` files carry no trace of the
  * accounts the user created — so an install whose accounts lived only in the rootfs would lose
  * them to any deep repair, and a re-extract would lose them entirely. The registry sits beside the
  * rootfs, which no rung writes, and [AccountFiles.project] re-derives the three files from it
@@ -59,6 +59,10 @@ data class LinuxAccountRequest(
  * case where the rootfs is the newer intent: an imported userspace's `/etc` files are re-read
  * *into* the registry, replacing whatever this device had, because the archive the user imported
  * carries accounts this device never knew about.
+ *
+ * (The `/etc` spelling above is deliberate: Kotlin block comments *nest*, so a slash-star pair
+ * anywhere in comment text opens one the closing markers below it answer in the wrong order, and
+ * the file ends inside a comment nothing can close.)
  *
  * The format is the same one [LinuxUserspaceManager] uses for `state.properties` — a Java
  * [Properties] file, one `account.<name>.<field>` key per fact — because it is the persistence
