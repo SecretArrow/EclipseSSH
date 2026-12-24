@@ -19,7 +19,9 @@ import dev.eclipse.ssh.background.cancelAlert
 import dev.eclipse.ssh.background.postAlert
 import dev.eclipse.ssh.di.LinuxUserspaceGraph
 import dev.eclipse.ssh.di.LinuxUserspaceGraphProvider
+import dev.eclipse.ssh.linux.GuestAccount
 import dev.eclipse.ssh.linux.HealthReport
+import dev.eclipse.ssh.linux.LinuxAccountRequest
 import dev.eclipse.ssh.linux.LinuxDistro
 import dev.eclipse.ssh.linux.LinuxUserspaceManager
 import dev.eclipse.ssh.linux.LinuxUserspaceState
@@ -123,6 +125,14 @@ fun LinuxUserspaceState.holdsProcess(): Boolean =
  * screen's version chooser can swap it. The UI state therefore derives from the provider's graph
  * *flow* — a swap re-subscribes every collector to the new graph's flows — and one-shot readers
  * ([graph], every action) resolve the current graph at the moment they run.
+ *
+ * The guest accounts get the same treatment as every other mutation: [install] takes the install
+ * dialog's account requests through the same pass-through as its extras, and the management
+ * screen's five operations (list, create, remove, set password, set sudo) are named actions that
+ * funnel through [act]'s one error story. They carry one extension the lifecycle verbs do not
+ * need — a settle callback on [act], because the accounts list is a read of the registry file
+ * rather than a flow the state object carries, and a screen that mutated it needs telling when
+ * the mutation has ended so it can re-read.
  *
  * On construction over an installed-but-stopped userspace, one background health probe runs: the
  * host card requires a passing probe, and a fresh process starts with none. Without this kick, the
@@ -330,11 +340,20 @@ class LinuxUserspaceController
          * Installs the userspace from scratch: download, verify, extract, set up, verify health.
          *
          * [extras] are the optional packages the install dialog's checkboxes hold — see
-         * [OptionalPackage]. Passed through rather than stored, because they describe *this* install
-         * and not the userspace: they are what the user asked for at the moment they asked, and a
-         * controller field holding them would arm a later Repair with a selection nobody re-confirmed.
+         * [OptionalPackage]. [accounts] are the guest accounts the dialog's account form holds, as
+         * [LinuxAccountRequest]s — a username, the plaintext password (hashed inside the pipeline,
+         * never stored), and the elevation flag. Both are passed through rather than stored, because
+         * they describe *this* install and not the userspace: they are what the user asked for at
+         * the moment they asked, and a controller field holding them would arm a later Repair with
+         * a selection nobody re-confirmed. See [LinuxUserspaceManager.install] for what each list
+         * does inside the pipeline, and for the one difference between them: an extras failure is a
+         * warning on the report, an accounts failure fails the install, because the accounts are
+         * what the user asked for by name.
          */
-        fun install(extras: List<OptionalPackage> = emptyList()) = act("Install") { _installWarnings.value = it.install(extras).warnings }
+        fun install(
+            extras: List<OptionalPackage> = emptyList(),
+            accounts: List<LinuxAccountRequest> = emptyList(),
+        ) = act("Install") { _installWarnings.value = it.install(extras, accounts).warnings }
 
         /** Starts the userspace: verifies health, then holds it open for terminal sessions. */
         fun start() = act("Start") { it.start() }
@@ -372,6 +391,81 @@ class LinuxUserspaceController
 
         /** Re-runs the health probe on demand; the settings screen's status line is its answer. */
         fun refreshHealth() = act("Health check") { it.refreshHealth() }
+
+        // ------------------------------------------------------------------ guest accounts
+        //
+        // The management screen's surface. The list is a read rather than a flow — the registry
+        // changes only through the four mutations below, and each of those ends with its
+        // `onSettled` firing, which is the screen's cue to re-read — so the screen holds the list
+        // as its own state and refreshes it after every operation, the same way every other screen
+        // here holds the value it edits rather than waiting a round trip for its own write.
+
+        /**
+         * The guest accounts the registry holds, sorted by username — what the management screen
+         * lists. A plain read of the registry file ([LinuxUserspaceManager.listAccounts]'s own
+         * contract: the registry is the source of truth, and a drifted projection is corrected by
+         * the next mutation, not by this list), and empty when no graph exists — an unsupported
+         * device has no accounts to list, and the screen that reads this is not shown there.
+         */
+        fun listAccounts(): List<GuestAccount> = graph?.manager?.listAccounts() ?: emptyList()
+
+        /**
+         * Creates the guest accounts [requests] names: the core validates, hashes, registers and
+         * projects them (see [LinuxUserspaceManager.createAccounts]), so a request that breaks a
+         * rule refuses the whole batch and lands on the error line as the core's own sentence.
+         *
+         * The plaintext passwords travel only for this call: the manager hashes each one inside the
+         * operation and keeps the hash, and nothing here holds [requests] beyond it.
+         *
+         * [onSettled] runs when the operation has ended — success or reported failure — so the
+         * screen can re-read [listAccounts]; see [act].
+         */
+        fun createAccounts(
+            requests: List<LinuxAccountRequest>,
+            onSettled: () -> Unit = {},
+        ) = act("Create account", onSettled) { it.createAccounts(requests) }
+
+        /**
+         * Removes a guest account — the registry entry, its lines in the rootfs's three account
+         * files, and its home (see [LinuxUserspaceManager.removeAccount]). The manager's true-or-
+         * false answer ("already gone" is not a failure) is deliberately not surfaced: the screen
+         * re-reads the list afterwards, and an account that was already gone is simply not in it.
+         *
+         * [onSettled] runs when the operation has ended — success or reported failure — so the
+         * screen can re-read [listAccounts]; see [act].
+         */
+        fun removeAccount(
+            username: String,
+            onSettled: () -> Unit = {},
+        ) = act("Remove account", onSettled) { it.removeAccount(username) }
+
+        /**
+         * Sets a guest account's password. The plaintext travels only for this call: the manager
+         * hashes it with a fresh salt inside the operation, and the registry keeps the hash and the
+         * day, never the password (see [LinuxUserspaceManager.setPassword]).
+         *
+         * [onSettled] runs when the operation has ended — success or reported failure — so the
+         * screen can re-read [listAccounts]; see [act].
+         */
+        fun setPassword(
+            username: String,
+            password: String,
+            onSettled: () -> Unit = {},
+        ) = act("Change password", onSettled) { it.setPassword(username, password) }
+
+        /**
+         * Turns a guest account's elevation on or off — the registry flag and the projection that
+         * puts the name on or off the family's elevation group line (see
+         * [LinuxUserspaceManager.setSudo]).
+         *
+         * [onSettled] runs when the operation has ended — success or reported failure — so the
+         * screen can re-read [listAccounts]; see [act].
+         */
+        fun setSudo(
+            username: String,
+            enabled: Boolean,
+            onSettled: () -> Unit = {},
+        ) = act("Change sudo", onSettled) { it.setSudo(username, enabled) }
 
         /**
          * Writes the installed userspace into [uri] — the document the user picked to export to — and
@@ -509,9 +603,17 @@ class LinuxUserspaceController
          * The manager is resolved when the action is requested, not when the coroutine runs: the graph
          * can be swapped by a version choice between the two moments, and an Install must act on the
          * distro the user saw on the button, not the one that was current when the tap was queued.
+         *
+         * [onSettled], when given, runs when the action has *ended* — successfully, or with its
+         * failure reported — and deliberately does not run on cancellation: a cancelled action was
+         * abandoned rather than ended, and the screen going away with it has nothing left to re-read
+         * for. It exists for the actions whose result is a read the state object does not carry (the
+         * guest accounts — see [listAccounts]); the lifecycle verbs leave it null, because the state
+         * machine's own emissions are their screens' cue.
          */
         private fun act(
             name: String,
+            onSettled: (() -> Unit)? = null,
             block: suspend (LinuxUserspaceManager) -> Unit,
         ) {
             val manager = graphProvider.graph?.manager ?: return
@@ -524,6 +626,9 @@ class LinuxUserspaceController
                 } catch (t: Throwable) {
                     reportFailure(name, t)
                 }
+                // After the try/catch, not in its `finally`: the rethrown cancellation must skip
+                // this, and a `finally` would run it on the way out.
+                onSettled?.invoke()
             }
         }
 
