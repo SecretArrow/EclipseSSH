@@ -182,7 +182,7 @@ internal fun prepareAccounts(
 ): List<GuestAccount> {
     if (requests.isEmpty()) return emptyList()
     val existingLogins = readPasswdLogins(rootfs) + registry.list().map { it.username }.toSet()
-    val usedUids = readPasswdUids(rootfs) + registry.usedUids()
+    val usedUids = (readPasswdUids(rootfs) + registry.usedUids()).toMutableSet()
     // Every request clears every rule before anything is registered: validating while registering
     // left the earlier requests of a batch that later failed in the registry — accounts the user
     // was never told about, under names the retry would then report as collisions with themselves.

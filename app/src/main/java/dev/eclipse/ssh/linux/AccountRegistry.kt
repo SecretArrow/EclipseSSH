@@ -100,7 +100,7 @@ class AccountRegistry(
                 GuestAccount(
                     username = name,
                     uid = uid,
-                    sudo = fields["sudo"].toBooleanStrictOrNull() ?: false,
+                    sudo = fields["sudo"]?.toBooleanStrictOrNull() ?: false,
                     passwordHash = hash,
                     passwordSetDays = fields["days"]?.toIntOrNull() ?: LEGACY_ACCOUNT_DAYS,
                 )
