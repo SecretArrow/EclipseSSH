@@ -59,12 +59,18 @@ interface DistributionManager {
      *   slow-but-alive run is visibly alive instead of looking wedged behind a step label
      * @param extras the optional packages the user ticked on the install dialog. Empty — which is
      *   every call but the install's own — means the extras step does not run at all.
+     * @param accounts the guest accounts the user asked the install to create, as
+     *   [LinuxAccountRequest]s: a username, the plaintext password (hashed here, never stored)
+     *   and the elevation flag. Empty — which is every call but the install's own, and the
+     *   default — means the accounts step does not run at all, exactly as an unticked extras
+     *   selection means the extras step does not.
      * @return the warnings collected along the way (empty on a fully clean install)
      */
     suspend fun setup(
         onStep: suspend (SetupStep) -> Unit = {},
         onProgress: (String) -> Unit = {},
         extras: List<OptionalPackage> = emptyList(),
+        accounts: List<LinuxAccountRequest> = emptyList(),
     ): SetupReport
 
     /**
@@ -104,6 +110,30 @@ interface DistributionManager {
      *   warning explains why)
      */
     fun nameSupplementaryGroups(): Boolean
+
+    /**
+     * The group this family's elevation acts through: `sudo` on the apt family, `wheel` on Alpine.
+     * The guest-account projection puts an elevated account's name on this group's `/etc/group`
+     * line and the family's sudoers acts on the group, so the state machine — which re-projects
+     * the account registry without knowing the family — asks the manager which group that is,
+     * rather than carrying a family switch of its own.
+     */
+    val sudoGroup: String
+
+    /**
+     * The gid [sudoGroup] is given when the rootfs does not already carry it: 27 on the apt family
+     * (the sudo gid Ubuntu and Debian both ship), 10 on Alpine (alpine-baselayout's wheel gid).
+     * Only consulted when the group is absent — both families ship theirs — but a group invented
+     * here has to carry the gid the family's own tooling expects.
+     */
+    val sudoGroupGid: Int
+
+    /**
+     * The login shell a guest account's `/etc/passwd` line carries: `/bin/bash` on the apt family,
+     * `/bin/sh` on Alpine (BusyBox ash — the shell the minirootfs ships until `apk add bash` has
+     * run, and the one the family's own account is registered with).
+     */
+    val guestShell: String
 
     /**
      * Clears whatever distribution-specific memo lives *beside* the rootfs (not inside it) and

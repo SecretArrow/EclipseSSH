@@ -67,7 +67,10 @@ object LinuxInstallProgress {
     /**
      * The share of the *setup* phase each [SetupStep] owns. The first four edit a file each and are
      * effectively instant; `UPDATE_PACKAGES`, `INSTALL_BASE_PACKAGES` and `INSTALL_EXTRA_PACKAGES`
-     * are the pipeline's real cost; `VERIFY` runs `apt-get check` over the database.
+     * are the pipeline's real cost; `VERIFY` runs `apt-get check` over the database. `CREATE_ACCOUNTS`
+     * belongs to the first family — it hashes passwords and writes three small files and a home
+     * directory, and nothing in it reaches the network — so it carries `REGISTER_USER`'s weight,
+     * taken from `VERIFY`, whose check is the step whose duration the schedule most overstates.
      *
      * The order is [SetupStep]'s own declaration order, which is the order the pipeline emits them
      * in — [setupFraction] walks the enum, and the exhaustive `when` below is what makes a new step
@@ -79,7 +82,8 @@ object LinuxInstallProgress {
      * skips it does not
      * lose a fifth of the bar — the shares are cumulative positions inside the phase, so the next
      * step's percentage simply follows the previous one's, which is what "this step is not
-     * happening" should look like.
+     * happening" should look like. `CREATE_ACCOUNTS`'s share works the same way: an install that
+     * asked for no accounts skips the step, and the bar simply does not pause there.
      */
     private fun setupWeight(step: SetupStep): Float =
         when (step) {
@@ -89,8 +93,9 @@ object LinuxInstallProgress {
             SetupStep.CONFIGURE_APT -> 0.03f
             SetupStep.UPDATE_PACKAGES -> 0.28f
             SetupStep.INSTALL_BASE_PACKAGES -> 0.36f
+            SetupStep.CREATE_ACCOUNTS -> 0.02f
             SetupStep.INSTALL_EXTRA_PACKAGES -> 0.19f
-            SetupStep.VERIFY -> 0.07f
+            SetupStep.VERIFY -> 0.05f
         }
 
     /**

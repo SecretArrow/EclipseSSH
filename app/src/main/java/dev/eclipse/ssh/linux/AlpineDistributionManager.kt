@@ -72,8 +72,30 @@ class AlpineDistributionManager(
     private val networkOnline: () -> Boolean = { true },
     private val installer: RootfsInstaller? = null,
     override val diagnostics: UserspaceDiagnostics = UserspaceDiagnostics(),
+    /**
+     * The guest account registry the install's [SetupStep.CREATE_ACCOUNTS] step registers into —
+     * [RuntimeStorageManager.accountsFile], which the graph owns the path of and passes. Nullable
+     * and null by default for the same reason [installer] is: a test that builds this class alone
+     * still constructs. A request that arrives without one is a wiring mistake the step refuses by
+     * name rather than a step that silently creates nothing — see [createGuestAccounts].
+     */
+    private val accountRegistry: AccountRegistry? = null,
 ) : DistributionManager {
     private val rootfs: File get() = runtime.rootfsDir
+
+    /**
+     * The family's elevation facts, for the account projection and for [LinuxUserspaceManager],
+     * which re-projects the registry without knowing the family. `wheel` at gid 10 is what
+     * alpine-baselayout ships and what Alpine's sudoers' `%wheel` rule acts on; the guest shell is
+     * `/bin/sh` (BusyBox ash), the shell the minirootfs ships and the one the family's own account
+     * is registered with — `/bin/bash` becomes available after `apk add bash`, and a user who
+     * wants it can `chsh` afterwards.
+     */
+    override val sudoGroup: String get() = "wheel"
+
+    override val sudoGroupGid: Int get() = 10
+
+    override val guestShell: String get() = "/bin/sh"
 
     /**
      * The setup pipeline, in order. Each step either completes or throws — there is no partial
@@ -91,12 +113,16 @@ class AlpineDistributionManager(
      *   slow-but-alive `apk add` is visibly alive instead of looking wedged behind a step label
      * @param extras the optional packages the user ticked on the install dialog. Empty means the
      *   extras step does not run at all.
+     * @param accounts the guest accounts the user asked the install to create. Empty means the
+     *   accounts step does not run at all, and a failure inside it is not a warning: the accounts
+     *   are what the user asked for by name. See [SetupStep.CREATE_ACCOUNTS].
      * @return the warnings collected along the way (empty on a fully clean install)
      */
     override suspend fun setup(
         onStep: suspend (SetupStep) -> Unit,
         onProgress: (String) -> Unit,
         extras: List<OptionalPackage>,
+        accounts: List<LinuxAccountRequest>,
     ): SetupReport {
         val warnings = mutableListOf<String>()
         requireOnline("starting setup")
@@ -132,6 +158,15 @@ class AlpineDistributionManager(
         onStep(SetupStep.INSTALL_BASE_PACKAGES)
         installBasePackages(onProgress, warnings)
         configureSudo(warnings)
+        // The one step that may not run, and for the reason the extras step below is given: an
+        // empty selection emits no step at all. Placed after the sudo configuration because the
+        // elevation group — `wheel` on this family — is the question an account's sudo flag is
+        // answered by, and it is settled by then. Unlike the extras step, a failure inside this
+        // one is not a warning: the accounts are what the user asked for by name.
+        if (accounts.isNotEmpty()) {
+            onStep(SetupStep.CREATE_ACCOUNTS)
+            createGuestAccounts(accounts)
+        }
         configureGuestPath(warnings)
         if (OptionalPackages.resolve(extras).isNotEmpty()) {
             onStep(SetupStep.INSTALL_EXTRA_PACKAGES)
@@ -536,6 +571,28 @@ class AlpineDistributionManager(
     }
 
     /**
+     * Validates, hashes, registers and projects the guest accounts [requests] names — the install
+     * pipeline's half of the account surface, sharing [prepareAccounts] and [AccountFiles.project]
+     * with the post-install management API and with the Ubuntu manager's, so the three cannot drift
+     * into creating accounts differently. The only family-shaped thing here is what the family's
+     * own [sudoGroup]/[sudoGroupGid]/[guestShell] say: an elevated Alpine guest joins `wheel`, and
+     * its account line carries `/bin/sh`. The registry is a constructor parameter for the reason
+     * the Ubuntu manager's is; a request that arrives without one is refused by name.
+     */
+    private fun createGuestAccounts(requests: List<LinuxAccountRequest>) {
+        val registry = checkNotNull(accountRegistry) {
+            "guest accounts were requested but this manager was built without an account registry"
+        }
+        val created = prepareAccounts(rootfs, registry, requests)
+        AccountFiles.project(rootfs, registry.list(), sudoGroup, sudoGroupGid, guestShell)
+        diagnostics.record(
+            UserspaceDiagnosticCategory.ROOTFS,
+            "guest accounts created",
+            detail = "${created.size} account(s): ${created.joinToString(", ") { it.username }}",
+        )
+    }
+
+    /**
      * Configures sudo for the `alpine` account via `/etc/sudoers.d`. Alpine's `wheel` group is
      * already shipped by `alpine-baselayout`, and [registerAlpineUser] added the account to it, so
      * a `%wheel` rule would also work — but the per-account rule is the same shape the Ubuntu
@@ -672,33 +729,10 @@ class AlpineDistributionManager(
         if (lastLine != null) onProgress(lastLine.take(200))
     }
 
-    /** Replaces any existing line starting with [prefix] with [line], preserving every other line. */
-    private fun rewriteKeepingOthers(
-        file: File,
-        prefix: String,
-        line: String,
-    ) {
-        check(file.isFile) { "the rootfs has no ${file.path}" }
-        val kept = file.readLines().filterNot { it.startsWith(prefix) }
-        writeAtomically(file, (kept + line).joinToString("\n", postfix = "\n"))
-    }
-
-    /**
-     * Replaces [file]'s content in one atomic rename, so whatever reads these files next — the
-     * shell a repair spawns, apk mid-run, or the app itself after a crash killed setup mid-write —
-     * sees either the old complete file or the new complete one, never a truncated `/etc/passwd`.
-     */
-    private fun writeAtomically(
-        file: File,
-        content: String,
-    ) {
-        val tmp = File(file.parentFile, ".${file.name}.new-${System.nanoTime()}")
-        tmp.writeText(content)
-        if (!tmp.renameTo(file)) {
-            tmp.delete()
-            throw IOException("could not replace ${file.path}")
-        }
-    }
+    // The atomic-write pair ([rewriteKeepingOthers] and [writeAtomically]) lives at the top of
+    // AccountFiles.kt, shared: the guest-account projection needs the same guarantee the two
+    // private copies here used to give, and one definition is the one that cannot drift from the
+    // other. The reasoning that was on the private copies travelled with them.
 
     /**
      * The repository host [verifyResolution] resolves: the host apk's first fetch will ask for, so

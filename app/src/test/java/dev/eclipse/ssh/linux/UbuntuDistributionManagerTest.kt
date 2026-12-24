@@ -1315,6 +1315,138 @@ class UbuntuDistributionManagerTest {
             assertThat(File(dir, "ubuntu.sources.disabled").isFile).isTrue()
         }
 
+    // ------------------------------------------------------------------ the guest accounts
+
+    /**
+     * No accounts asked for means no accounts step, in the same sense the unticked install has no
+     * extras step: the step is not even announced, the registry stays empty, and the rootfs's
+     * account files carry nothing the distribution did not ship. The percentage the user watches
+     * must not include a step that holds no work.
+     */
+    @Test
+    fun `an install with no accounts neither runs nor announces the accounts step`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+            val steps = mutableListOf<SetupStep>()
+
+            harness.distribution.setup(onStep = { steps += it })
+
+            assertThat(steps).contains(SetupStep.INSTALL_BASE_PACKAGES)
+            assertThat(steps).doesNotContain(SetupStep.CREATE_ACCOUNTS)
+            assertThat(harness.accountRegistry.list()).isEmpty()
+            val passwd = File(harness.runtime.rootfsDir, "etc/passwd").readLines()
+            assertThat(passwd.size).isEqualTo(1)
+            assertThat(passwd.single().startsWith("root:")).isTrue()
+        }
+
+    /**
+     * The whole path for a ticked pair of accounts: the step runs between the base packages and
+     * the verification, both accounts are registered with the uids the projection assigned, the
+     * three `/etc` files carry them in the shapes a login reads — the elevated one on the sudo
+     * group's line, the plain one beside it — and both homes exist. The elevated account's shadow
+     * entry carries a `$6$` hash, because the guest's `pam_unix` is the only thing that will ever
+     * read it.
+     */
+    @Test
+    fun `ticked accounts are created, registered and projected at install`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+            val steps = mutableListOf<SetupStep>()
+
+            val report =
+                harness.distribution.setup(
+                    onStep = { steps += it },
+                    accounts = listOf(
+                        LinuxAccountRequest("alice", "password1", sudo = true),
+                        LinuxAccountRequest("bob", "password2"),
+                    ),
+                )
+
+            assertThat(steps).contains(SetupStep.CREATE_ACCOUNTS)
+            assertThat(steps.indexOf(SetupStep.CREATE_ACCOUNTS))
+                .isGreaterThan(steps.indexOf(SetupStep.INSTALL_BASE_PACKAGES))
+            assertThat(steps.indexOf(SetupStep.CREATE_ACCOUNTS))
+                .isLessThan(steps.indexOf(SetupStep.VERIFY))
+
+            val registered = harness.accountRegistry.list()
+            assertThat(registered.map { it.username }).containsExactly("alice", "bob").inOrder()
+            assertThat(registered.map { it.uid }).containsExactly(1000, 1001).inOrder()
+            assertThat(registered.map { it.sudo }).containsExactly(true, false).inOrder()
+
+            val rootfs = harness.runtime.rootfsDir
+            val passwd = File(rootfs, "etc/passwd").readLines()
+            assertThat(passwd).contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/bash")
+            assertThat(passwd).contains("bob:x:1001:1001:Linux Account:/home/bob:/bin/bash")
+            val group = File(rootfs, "etc/group").readLines()
+            assertThat(group).contains("alice:x:1000:")
+            assertThat(group).contains("bob:x:1001:")
+            assertThat(group).contains("sudo:x:27:alice")
+            val shadow = File(rootfs, "etc/shadow").readLines()
+            assertThat(shadow.any { it.startsWith("alice:\$6\$") }).isTrue()
+            assertThat(shadow.any { it.startsWith("bob:\$6\$") }).isTrue()
+            assertThat(File(rootfs, "home/alice").isDirectory).isTrue()
+            assertThat(File(rootfs, "home/bob").isDirectory).isTrue()
+
+            // A clean install carries no warnings for it: the accounts are part of what was asked
+            // for, and getting them is not a softer thing inside a step.
+            assertThat(report.warnings).isEmpty()
+        }
+
+    /**
+     * An account request that breaks a rule fails the install, naming the rule — the accounts are
+     * what the user asked for by name, so a batch that cannot be created is a failed install
+     * rather than a warning past which the install reports success. And the refusal is
+     * all-or-nothing at the step's scale: nothing was registered, nothing was projected.
+     */
+    @Test
+    fun `an account request that breaks a rule fails the install, naming the rule`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            val failure =
+                runCatching {
+                    harness.distribution.setup(
+                        accounts = listOf(LinuxAccountRequest("Alice", "password1")),
+                    )
+                }.exceptionOrNull()
+
+            assertThat(failure).isInstanceOf(AccountError.InvalidUsername::class.java)
+            assertThat(harness.accountRegistry.list()).isEmpty()
+            val passwd = File(harness.runtime.rootfsDir, "etc/passwd").readLines()
+            assertThat(passwd.none { it.startsWith("Alice:") || it.startsWith("alice:") }).isTrue()
+        }
+
+    /**
+     * A request that arrives at a manager built without an account registry is a wiring mistake,
+     * and it is refused by name: the alternative — a step that silently created nothing — would
+     * report an install that has the accounts the user ticked and a rootfs that does not.
+     */
+    @Test
+    fun `accounts requested of a manager with no registry are refused by name`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+            // A second manager over the same rootfs, built the way a test that never heard of the
+            // registry builds one: no account registry wired. Typed as the interface, the way
+            // every call site in the repo holds a manager, so `setup`'s defaults are the
+            // interface's.
+            val registryLess: DistributionManager =
+                UbuntuDistributionManager(
+                    distro(arch = "arm64"),
+                    harness.runtime,
+                    appUid = 10150,
+                    appGid = 10150,
+                    installer = null,
+                )
+
+            val failure =
+                runCatching {
+                    registryLess.setup(accounts = listOf(LinuxAccountRequest("alice", "password1")))
+                }.exceptionOrNull()
+
+            assertThat(failure).isInstanceOf(IllegalStateException::class.java)
+            assertThat(failure).hasMessageThat().contains("without an account registry")
+        }
+
     @Test
     fun `the failed install names the package dpkg is stuck on`() =
         runTest {
@@ -1951,13 +2083,21 @@ class UbuntuDistributionManagerTest {
         /** The scripted fake every non-wedged spawn lands in, even when [wedgeOn] wraps it. */
         val scripted: ScriptedPtySpawner = scripted.apply { respond = { baseline(it) } }
         val rootDir = Files.createTempDirectory("ubuntu-distribution").toFile().apply { deleteOnExit() }
+        val storage = RuntimeStorageManager(rootDir, freeBytesProbe = { freeBytes() })
         val runtime =
             ProotRuntime(
                 rootDir,
                 fakeNativeLibraryDir(),
                 if (wedgeOn != null) WedgingPtySpawner(scripted, wedgeOn) else scripted,
-                storage = RuntimeStorageManager(rootDir, freeBytesProbe = { freeBytes() }),
+                storage = storage,
             )
+
+        /**
+         * The account registry, from the same storage the runtime and the manager were built with —
+         * the path [RuntimeStorageManager.accountsFile] owns, which is the one the graph passes and
+         * the accounts tests read back through.
+         */
+        val accountRegistry = AccountRegistry(storage.accountsFile)
         val distribution: DistributionManager =
             UbuntuDistributionManager(
                 distro,
@@ -1969,6 +2109,7 @@ class UbuntuDistributionManagerTest {
                 mirrorListUrl = mirrorListUrl,
                 networkOnline = networkOnline,
                 aptUpdateAttemptTimeoutMs = aptUpdateAttemptTimeoutMs,
+                accountRegistry = accountRegistry,
                 // Its own distro record, because the installer verifies what it downloads against
                 // the pin — and the pin has to be the fixture's, not the catalog's.
                 installer =

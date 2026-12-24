@@ -101,6 +101,10 @@ class LinuxUserspaceManagerTest {
                 // the default endpoint is a real host, and a unit test that waited on it would be a test
                 // of the build machine's network.
                 mirrorListUrl = UNREACHABLE_MIRROR_FEED,
+                // The account registry, from the same storage the manager derives its own from: the
+                // install's accounts step registers into it, and the accounts tests read it back
+                // through a third instance over the same file, the way the next app launch would.
+                accountRegistry = AccountRegistry(storage.accountsFile),
             )
         val processes = LinuxProcessManager()
         val workspace = LinuxWorkspaceManager(runtime)
@@ -1408,6 +1412,115 @@ class LinuxUserspaceManagerTest {
             // is still on disk for the retry once the user has made room.
             assertThat(failure).isInstanceOf(UserspaceFailure.DiskFull::class.java)
             assertThat(harness.manager.state.value).isInstanceOf(LinuxUserspaceState.NeedsRepair::class.java)
+        }
+
+    // ------------------------------------------------------------------ the guest accounts
+
+    /**
+     * The install the dialog promises: the accounts the user ticked are created by the setup
+     * pipeline's accounts step, registered in the registry beside the rootfs, and projected into
+     * the rootfs's own account files — and the install still lands on Stopped through a passing
+     * health check, because "installed" and "works" are the same fact here.
+     */
+    @Test
+    fun `install creates the accounts it was asked for`() =
+        runTest {
+            val harness = newHarness()
+
+            val report =
+                harness.manager.install(
+                    accounts = listOf(
+                        LinuxAccountRequest("alice", "password1", sudo = true),
+                        LinuxAccountRequest("bob", "password2"),
+                    ),
+                )
+
+            assertThat(harness.manager.state.value).isEqualTo(LinuxUserspaceState.Stopped)
+            assertThat(report.warnings).isEmpty()
+
+            val rootfs = harness.installer.rootfsDir
+            val passwd = rootfs.resolve("etc/passwd").readText()
+            assertThat(passwd).contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/bash")
+            assertThat(passwd).contains("bob:x:1001:1001:Linux Account:/home/bob:/bin/bash")
+            val group = rootfs.resolve("etc/group").readText()
+            assertThat(group).contains("alice:x:1000:")
+            assertThat(group).contains("bob:x:1001:")
+            assertThat(group).contains("sudo:x:27:alice")
+            val shadow = rootfs.resolve("etc/shadow").readText()
+            // The hash is a `$6$` one, because the guest's pam_unix is the only thing that will
+            // ever read it — its shape is pinned in PasswordHasherTest, here only its presence.
+            assertThat(shadow.lines().any { it.startsWith("alice:\$6\$") }).isTrue()
+            assertThat(shadow.lines().any { it.startsWith("bob:\$6\$") }).isTrue()
+            assertThat(rootfs.resolve("home/alice").isDirectory).isTrue()
+            assertThat(rootfs.resolve("home/bob").isDirectory).isTrue()
+
+            // The registry — the source of truth, beside the rootfs — holds both.
+            val registry = AccountRegistry(harness.storage.accountsFile)
+            assertThat(registry.list().map { it.username }).containsExactly("alice", "bob").inOrder()
+            assertThat(registry.list().map { it.sudo }).containsExactly(true, false).inOrder()
+        }
+
+    /**
+     * A start re-projects the registry's accounts: the rootfs's account files are a projection,
+     * and a hand, a rung or an import that overwrites them is corrected on the first start after
+     * it — the terminal the user opens next — instead of staying wrong until the next mutation.
+     */
+    @Test
+    fun `start re-projects the registry's accounts onto a rootfs that lost them`() =
+        runTest {
+            val harness = newHarness()
+            harness.manager.install(
+                accounts = listOf(LinuxAccountRequest("alice", "password1", sudo = true)),
+            )
+
+            // The overwrite: the guest's passwd line is gone while the registry still holds her.
+            val passwd = harness.installer.rootfsDir.resolve("etc/passwd")
+            passwd.writeText(
+                passwd.readLines().filterNot { it.startsWith("alice:") }.joinToString("\n", postfix = "\n"),
+            )
+            assertThat(passwd.readText().lines().none { it.startsWith("alice:") }).isTrue()
+
+            harness.manager.start()
+
+            assertThat(harness.manager.state.value).isInstanceOf(LinuxUserspaceState.Running::class.java)
+            assertThat(passwd.readText()).contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/bash")
+        }
+
+    /**
+     * The repair ladder's deep rungs write archive members over the rootfs, and the archive's
+     * `/etc/passwd` carries no trace of the accounts the user created — so after the rung, the
+     * registry (which no rung writes) puts them back. This is the rung that answers a missing
+     * account file: the setup run above it fails on the missing file, the ladder descends to
+     * "restore missing files", the archive's copy goes back, the setup runs again over the
+     * restored rootfs, and the re-apply projects the guest into it.
+     */
+    @Test
+    fun `a repair rung that rewrites base files re-applies the registry's accounts`() =
+        runTest {
+            val harness = newHarness()
+            harness.manager.install(
+                accounts = listOf(LinuxAccountRequest("alice", "password1", sudo = true)),
+            )
+
+            // The damage the registry exists for: the account file the archive carries is gone.
+            harness.installer.rootfsDir.resolve("etc/passwd").delete()
+
+            val report = harness.manager.repair()
+
+            assertThat(harness.manager.state.value).isEqualTo(LinuxUserspaceState.Stopped)
+            val passwd = harness.installer.rootfsDir.resolve("etc/passwd").readText()
+            // The archive's copy came back ...
+            assertThat(passwd).contains("root:x:0:0:root:/root:/bin/bash")
+            assertThat(passwd).contains("daemon:x:1:1:daemon:/usr/sbin:/usr/sbin/nologin")
+            // ... the app's own account was re-registered by the setup the rung runs after it ...
+            assertThat(passwd).contains("ubuntu:x:10150:10150:Ubuntu:/home/ubuntu:/bin/bash")
+            // ... and the registry put the guest back.
+            assertThat(passwd).contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/bash")
+            assertThat(harness.installer.rootfsDir.resolve("etc/group").readText())
+                .contains("sudo:x:27:alice")
+            assertThat(
+                report.warnings.any { it.contains("restored") && it.contains("etc/passwd") },
+            ).isTrue()
         }
 }
 

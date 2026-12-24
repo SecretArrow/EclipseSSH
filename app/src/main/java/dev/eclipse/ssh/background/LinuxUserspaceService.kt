@@ -349,6 +349,7 @@ class LinuxUserspaceService : LifecycleService() {
                 SetupStep.CONFIGURE_APT -> "configuring package sources"
                 SetupStep.UPDATE_PACKAGES -> "updating package lists"
                 SetupStep.INSTALL_BASE_PACKAGES -> "installing the base packages"
+                SetupStep.CREATE_ACCOUNTS -> "creating the guest accounts"
                 SetupStep.INSTALL_EXTRA_PACKAGES -> "installing the extra packages"
                 SetupStep.VERIFY -> "verifying"
             }

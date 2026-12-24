@@ -62,6 +62,18 @@ class LinuxUserspaceManager(
     private val backupFile: File = backupFile ?: storage.workspaceBackupFile
 
     /**
+     * The guest account registry ([AccountRegistry]) — the userspace's source of truth for the
+     * accounts that live inside the rootfs, kept beside the state file at
+     * [RuntimeStorageManager.accountsFile] so no rung of the repair ladder and no re-extraction
+     * can take them. The rootfs's `/etc/passwd`, `/etc/group` and `/etc/shadow` are a projection
+     * of it ([AccountFiles.project]); every mutation path below writes the registry first and
+     * re-projects after, and [start] re-projects on every start, so the two never disagree for
+     * long. Derived from the storage rather than injected: the path is [RuntimeStorageManager]'s
+     * to own, and the graph passes the same storage this manager was built with.
+     */
+    private val accountRegistry = AccountRegistry(storage.accountsFile)
+
+    /**
      * The repair ladder's window into the install log — the ring the user reads, shared with every
      * other phase of the userspace (see `LinuxUserspaceGraphProvider`, which hands one instance to
      * the installer and the distribution). A repair that escalates through four rungs is exactly the
@@ -137,11 +149,19 @@ class LinuxUserspaceManager(
      *   Defaulted rather than required because every caller but the dialog means "the base system
      *   only", which is what an empty list is; a failure among them is a warning on the report, so
      *   it cannot turn a working userspace into a failed install.
+     * @param accounts the guest accounts the user asked the install to create, threaded through to
+     *   [DistributionManager.setup] exactly as `extras` is — see its own parameter there. Defaulted
+     *   for the same reason, and unlike `extras` a failure among them fails the install: the
+     *   accounts are what the user asked for by name, and the registry they land in is the one
+     *   [start] and the repair ladder re-project from afterwards.
      * @return the setup report's warnings (plus any restore warning)
      * @throws IllegalStateException from any state but NotInstalled/NeedsRepair
      * @throws IOException on any download, verification, extraction or health-check failure
      */
-    suspend fun install(extras: List<OptionalPackage> = emptyList()): SetupReport =
+    suspend fun install(
+        extras: List<OptionalPackage> = emptyList(),
+        accounts: List<LinuxAccountRequest> = emptyList(),
+    ): SetupReport =
         transition.withLock {
             // Storage before anything: every proot spawn this install leads to needs PROOT_TMP_DIR to
             // exist and be writable, and failing that here — by name — beats failing it five minutes
@@ -195,7 +215,12 @@ class LinuxUserspaceManager(
                     // the device fixes it here rather than handing the user a failure and a Repair
                     // button. See setUpVerifyAndHeal for what bounds that.
                     val report =
-                        setUpVerifyAndHeal(plan, "The distribution installed but failed its health check", extras)
+                        setUpVerifyAndHeal(
+                            plan,
+                            "The distribution installed but failed its health check",
+                            extras,
+                            accounts,
+                        )
 
                     writeInstalledState()
                     val warnings = (extractionWarnings + report.warnings).toMutableList()
@@ -257,6 +282,21 @@ class LinuxUserspaceManager(
                 distribution.diagnostics.record(
                     UserspaceDiagnosticCategory.PROOT,
                     "supplementary group names",
+                    detail = failure.message ?: failure.javaClass.simpleName,
+                )
+            }
+            // The guest accounts, re-projected on every start for the same reason the group names
+            // above are: the registry is the source of truth, and a rootfs whose /etc files were
+            // overwritten by a repair rung, an import or a hand is corrected here — the first
+            // terminal it opens after this — instead of staying wrong until the next mutation.
+            // Guarded on the registry holding something (see [reprojectAccounts]), and recorded
+            // and not fatal for the same reason as the names above: a rootfs that cannot be
+            // written here is a warning, never a failed start — the userspace is usable either
+            // way, what changes is whether its accounts are there.
+            runCatching { reprojectAccounts() }.onFailure { failure ->
+                distribution.diagnostics.record(
+                    UserspaceDiagnosticCategory.ROOTFS,
+                    "guest account re-projection",
                     detail = failure.message ?: failure.javaClass.simpleName,
                 )
             }
@@ -833,7 +873,11 @@ class LinuxUserspaceManager(
         warnings += "restored ${restored.size} missing file(s) from the distribution's archive: " +
             restored.take(4).joinToString(", ") +
             (if (restored.size > 4) " and ${restored.size - 4} more" else "")
-        return setUpAgain(warnings)
+        val report = setUpAgain(warnings)
+        // The rung wrote archive members over the rootfs, and the archive's /etc/passwd carries no
+        // trace of the accounts the user created — the registry, which no rung writes, does.
+        reapplyAccounts(warnings, "restore missing files")
+        return report
     }
 
     /**
@@ -859,7 +903,11 @@ class LinuxUserspaceManager(
             "base system rewritten, then set up again",
             detail = "$members member(s)",
         )
-        return setUpAgain(warnings)
+        val report = setUpAgain(warnings)
+        // Every member of the archive went over the rootfs at its name, /etc/passwd included: the
+        // accounts this rung just overwrote are the registry's to put back.
+        reapplyAccounts(warnings, "rewrite the base system")
+        return report
     }
 
     /**
@@ -889,7 +937,11 @@ class LinuxUserspaceManager(
             "rootfs rebuilt from the pinned archive",
             detail = "packages installed on top of the old base system are gone with it",
         )
-        return setUpAgain(warnings)
+        val report = setUpAgain(warnings)
+        // The deepest rung replaces the whole rootfs, /etc included — the one place the accounts
+        // are most certainly gone, and the one the registry was kept outside the rootfs for.
+        reapplyAccounts(warnings, "reinstall")
+        return report
     }
 
     /** Reports the archive scans to the install screen as if they were an extraction, which they are. */
@@ -1089,6 +1141,12 @@ class LinuxUserspaceManager(
                 // proot's temp dir holds its glue symlinks; NOFOLLOW so the sweep cannot chase one out.
                 deleteTreeNoFollow(runtime.tmpDir)
                 stateFile().delete()
+                // The account registry lives beside the state file and is taken by the same
+                // uninstall: it describes the accounts of an install that no longer exists, and a
+                // leftover here would re-project stale accounts into the next install's rootfs on
+                // its first start — the registry is non-empty, so [reprojectAccounts] would treat
+                // them as the source of truth to enforce.
+                storage.accountsFile.delete()
                 // The distribution's mirror memo lives beside the rootfs, not inside it, so it
                 // survives deleteRootfs — but it describes an install that no longer exists, and a
                 // leftover here is why a "removed entirely" root still shows bytes in use.
@@ -1376,6 +1434,11 @@ class LinuxUserspaceManager(
      *   are not broken: they are either on disk already, or the user's own to add. Repairing a
      *   userspace must not re-download a toolchain on a metered connection because a *previous*
      *   install was told to.
+     * @param accounts the guest accounts this run creates, passed through from [install] and empty
+     *   everywhere else, for the same reason `extras` is: a repair restores what is broken, and the
+     *   accounts are not broken — they are in the registry already, and the ladder's re-apply
+     *   ([reapplyAccounts]) puts them back into any rootfs a rung rewrote. Repairing a userspace
+     *   must not re-create accounts the user deleted on purpose.
      * @throws UserspaceFailure.GuestUnhealthy when the health check fails — the install is not done
      *   until the environment has been proven usable, and a report that says otherwise would be the
      *   exact "it installed" / "it works" conflation the pipeline exists to refuse. Typed rather
@@ -1386,6 +1449,7 @@ class LinuxUserspaceManager(
         plan: InstallPlan,
         healthFailure: String,
         extras: List<OptionalPackage> = emptyList(),
+        accounts: List<LinuxAccountRequest> = emptyList(),
     ): SetupReport {
         // The step the progress line belongs to: onStep and onProgress arrive as separate callbacks,
         // and the emitted state must carry both. The within-step fraction is the *highest* apt has
@@ -1416,6 +1480,7 @@ class LinuxUserspaceManager(
                         )
                 },
                 extras = extras,
+                accounts = accounts,
             )
         storage.updateInstallLockPhase("health")
         _state.value = LinuxUserspaceState.Installing(LinuxInstallStep.VerifyingHealth, plan)
@@ -1456,11 +1521,12 @@ class LinuxUserspaceManager(
         plan: InstallPlan,
         healthFailure: String,
         extras: List<OptionalPackage> = emptyList(),
+        accounts: List<LinuxAccountRequest> = emptyList(),
     ): SetupReport {
         val healing = mutableListOf<String>()
         val report =
             try {
-                setUpAndVerify(plan, healthFailure, extras)
+                setUpAndVerify(plan, healthFailure, extras, accounts)
             } catch (unhealthy: UserspaceFailure.GuestUnhealthy) {
                 healing += "the health check failed, so the userspace was repaired in place rather than " +
                     "reporting the install as failed"
@@ -1511,6 +1577,212 @@ class LinuxUserspaceManager(
         what: String,
         t: Throwable,
     ): String = "$what did not finish: ${t.message ?: t.javaClass.simpleName}"
+
+    // ------------------------------------------------------------------ guest accounts
+
+    /**
+     * Re-projects the registry's accounts into the rootfs — the idempotent direction of the
+     * registry-is-truth design: [AccountFiles.project] compares the desired documents with what is
+     * on disk and writes only what differs, so this is a no-op on a rootfs that is already right,
+     * and a full re-projection on one whose `/etc` files were overwritten, and it costs one read of
+     * three small files when there is nothing to do. Guarded on the registry holding something: an
+     * install that created no accounts has nothing to project, and the guard is what keeps [start]
+     * — which calls this on every start — from touching a rootfs that never asked for accounts.
+     *
+     * Throws when the rootfs's account files are missing or cannot be written — [AccountFiles.project]
+     * says so by name rather than repairing a corrupt file it did not write. The callers that run
+     * this on a possibly-broken rootfs ([start], the ladder's [reapplyAccounts]) wrap it; the
+     * mutation paths below let it through, because a mutation that could not reach the files has
+     * not finished.
+     */
+    private fun reprojectAccounts() {
+        if (accountRegistry.isEmpty()) return
+        AccountFiles.project(
+            runtime.rootfsDir,
+            accountRegistry.list(),
+            distribution.sudoGroup,
+            distribution.sudoGroupGid,
+            distribution.guestShell,
+        )
+    }
+
+    /**
+     * Re-applies the registry's accounts after a rung that wrote archive members over the rootfs,
+     * best-effort: a rung that re-applied nothing has still done its work, and the accounts are
+     * still in the registry for the next start's re-projection, so a failure here is a warning
+     * beside the rung's own rather than a repair that failed over files the next start would put
+     * back anyway. [RuntimeStorageManager]'s lock discipline is already this rung's — the ladder
+     * runs under the install lock [repair] took — so there is nothing to take here.
+     */
+    private fun reapplyAccounts(
+        warnings: MutableList<String>,
+        rung: String,
+    ) {
+        if (accountRegistry.isEmpty()) return
+        runCatching { reprojectAccounts() }.onFailure { t ->
+            warnings += "guest accounts could not be re-applied after $rung: ${t.message ?: t.javaClass.simpleName}"
+            distribution.diagnostics.record(
+                UserspaceDiagnosticCategory.ROOTFS,
+                "guest accounts re-apply failed after $rung",
+                detail = t.message ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    /**
+     * The state gate every account mutation shares: the userspace must be installed and not
+     * mid-flight. [LinuxUserspaceState.Stopped] and [LinuxUserspaceState.Running] are the two
+     * states in which the rootfs is a userspace this app vouches for; a NeedsRepair rootfs is what
+     * Repair is for, and an Installing one is mid-sentence about its own /etc files.
+     */
+    private fun requireInstalledForAccounts() {
+        val current = _state.value
+        check(current is LinuxUserspaceState.Stopped || current is LinuxUserspaceState.Running) {
+            "guest accounts can only be managed on an installed userspace, not $current"
+        }
+    }
+
+    /**
+     * Creates the guest accounts [requests] names: validate, hash, register in the registry, and
+     * project the three `/etc` files and the homes — the post-install half of the surface the
+     * install dialog's CREATE_ACCOUNTS step runs, sharing [prepareAccounts] and
+     * [AccountFiles.project] with it so the two cannot drift into creating accounts differently.
+     *
+     * All-or-nothing at the registry level: the first request that breaks a rule throws its
+     * [AccountError] and nothing is registered (see [prepareAccounts]), so a dialog that half
+     * worked can be corrected and retried without colliding with itself.
+     *
+     * @throws AccountError when any request breaks a validation rule
+     * @throws IllegalStateException from any state but Stopped/Running, or when another process
+     *   holds the install lock
+     */
+    suspend fun createAccounts(requests: List<LinuxAccountRequest>): List<GuestAccount> =
+        transition.withLock {
+            requireInstalledForAccounts()
+            // The install lock, not a second mechanism: an account mutation writes the same /etc
+            // files a repair's archive rungs write, and the lock is what the whole feature already
+            // agrees means "one userspace operation at a time".
+            storage.acquireInstallLock(distro.id, "accounts")
+            try {
+                val created = prepareAccounts(runtime.rootfsDir, accountRegistry, requests)
+                reprojectAccounts()
+                created
+            } finally {
+                storage.releaseInstallLock()
+            }
+        }
+
+    /**
+     * Re-projects the registry's accounts into the rootfs on demand — the management screen's
+     * "make the rootfs say what the registry says" button, and the same idempotent operation
+     * [start] runs guarded. A no-op when the registry holds nothing; throws when the rootfs's
+     * account files cannot be written, because a projection that could not reach the files has
+     * not projected them.
+     */
+    suspend fun applyAccounts() =
+        transition.withLock {
+            requireInstalledForAccounts()
+            storage.acquireInstallLock(distro.id, "accounts")
+            try {
+                reprojectAccounts()
+            } finally {
+                storage.releaseInstallLock()
+            }
+        }
+
+    /**
+     * Removes a guest account: the registry entry, its lines in the three `/etc` files, and its
+     * home. The registry drop and the file drop are two operations and the second runs even when
+     * the first found nothing to drop — a removal that failed half way (the process died between
+     * the two, or the file writes were refused) is retried by the same call, and an "already gone"
+     * registry entry must not skip the file cleanup that would leave a stale login behind. The
+     * home goes with it: an account's home holds nothing the account itself can reclaim once the
+     * name is gone.
+     *
+     * @return whether anything was removed — true when the name was in the registry or in the
+     *   rootfs's files; false for a name that was in neither, which the management screen reports
+     *   as "already gone" rather than as a failure
+     * @throws IllegalStateException from any state but Stopped/Running, or when another process
+     *   holds the install lock
+     */
+    suspend fun removeAccount(username: String): Boolean =
+        transition.withLock {
+            requireInstalledForAccounts()
+            storage.acquireInstallLock(distro.id, "accounts")
+            try {
+                val removedFromRegistry = accountRegistry.remove(username)
+                val removedFromFiles =
+                    AccountFiles.removeFromFiles(runtime.rootfsDir, username, distribution.sudoGroup)
+                removedFromRegistry || removedFromFiles
+            } finally {
+                storage.releaseInstallLock()
+            }
+        }
+
+    /**
+     * Sets a guest account's password: the plaintext is hashed here with a fresh salt — two sets
+     * of the same password must not produce the same hash, or the registry would reveal that the
+     * password was reused — the registry records the hash and the day, and the projection puts the
+     * new hash into `/etc/shadow`. The floor [validateNewAccount] enforces applies here too: a
+     * password change on an account that already exists has already cleared every name rule, and
+     * the one rule that can still break is this one.
+     *
+     * @throws AccountError.PasswordTooShort when the password is below the floor
+     * @throws IllegalStateException when the name is not registered, or from any state but
+     *   Stopped/Running, or when another process holds the install lock
+     */
+    suspend fun setPassword(
+        username: String,
+        password: String,
+    ) =
+        transition.withLock {
+            requireInstalledForAccounts()
+            requirePasswordLength(password)
+            storage.acquireInstallLock(distro.id, "accounts")
+            try {
+                val hash = PasswordHasher.hash(password)
+                check(accountRegistry.setPassword(username, hash, daysSinceEpoch())) {
+                    "no guest account '$username' is registered"
+                }
+                reprojectAccounts()
+            } finally {
+                storage.releaseInstallLock()
+            }
+        }
+
+    /**
+     * Turns a guest account's elevation on or off: the registry flag, and the projection that puts
+     * the name on or off the family's elevation group line — the group the family's sudoers acts
+     * on. Idempotent, and a no-op in the sense that matters (the group line is already right)
+     * whenever the flag is set to what it already was.
+     *
+     * @throws IllegalStateException when the name is not registered, or from any state but
+     *   Stopped/Running, or when another process holds the install lock
+     */
+    suspend fun setSudo(
+        username: String,
+        enabled: Boolean,
+    ) =
+        transition.withLock {
+            requireInstalledForAccounts()
+            storage.acquireInstallLock(distro.id, "accounts")
+            try {
+                check(accountRegistry.setSudo(username, enabled)) {
+                    "no guest account '$username' is registered"
+                }
+                reprojectAccounts()
+            } finally {
+                storage.releaseInstallLock()
+            }
+        }
+
+    /**
+     * The registry's accounts, sorted by username — what the management screen lists. A plain read
+     * of the registry file, not a probe of the rootfs: the registry is the source of truth, and a
+     * rootfs whose projection has drifted is corrected by the next [applyAccounts] or [start], not
+     * by this list.
+     */
+    fun listAccounts(): List<GuestAccount> = accountRegistry.list()
 }
 
 /**

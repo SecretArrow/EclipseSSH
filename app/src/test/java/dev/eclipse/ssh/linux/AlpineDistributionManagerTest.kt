@@ -59,6 +59,53 @@ class AlpineDistributionManagerTest {
             assertThat(group.lines().first { it.startsWith("root:") }).isEqualTo("root:x:0:")
         }
 
+    /**
+     * The apk family's half of the accounts wiring: the step runs only when accounts were asked
+     * for, and an elevated Alpine guest joins `wheel` — the group alpine-baselayout ships at gid
+     * 10, with `root` already on its line — under the `/bin/sh` shell the minirootfs ships, not
+     * the apt family's `/bin/bash`. The registry is the same file the graph passes; the group is
+     * the one difference from the Ubuntu wiring this test exists to pin.
+     */
+    @Test
+    fun `ticked accounts join wheel under /bin/sh, and an empty selection emits no step`() =
+        runTest {
+            // The empty selection first: no step, no registry entries, no guest lines.
+            val plain = Harness()
+            val plainSteps = mutableListOf<SetupStep>()
+            plain.distribution.setup(onStep = { plainSteps += it })
+            assertThat(plainSteps).doesNotContain(SetupStep.CREATE_ACCOUNTS)
+            assertThat(plain.accountRegistry.list()).isEmpty()
+
+            val harness = Harness()
+            val steps = mutableListOf<SetupStep>()
+            harness.distribution.setup(
+                onStep = { steps += it },
+                accounts = listOf(
+                    LinuxAccountRequest("alice", "password1", sudo = true),
+                    LinuxAccountRequest("bob", "password2"),
+                ),
+            )
+
+            assertThat(steps).contains(SetupStep.CREATE_ACCOUNTS)
+            assertThat(harness.accountRegistry.list().map { it.username })
+                .containsExactly("alice", "bob").inOrder()
+
+            val rootfs = harness.runtime.rootfsDir
+            // The guest's own line: /bin/sh, the shell the minirootfs ships.
+            assertThat(File(rootfs, "etc/passwd").readText())
+                .contains("alice:x:1000:1000:Linux Account:/home/alice:/bin/sh")
+            // The private group, and `wheel` — kept at its shipped gid 10, with the minirootfs's
+            // own `root`, the app's own `alpine` account (registerAlpineUser put it there before
+            // this step ran) and the elevated guest all on the line; the plain guest is not.
+            val group = File(rootfs, "etc/group").readLines()
+            assertThat(group).contains("alice:x:1000:")
+            assertThat(group).contains("bob:x:1001:")
+            val wheelLine = group.first { it.startsWith("wheel:") }
+            assertThat(wheelLine).isEqualTo("wheel:x:10:root,alpine,alice")
+            // And the shadow entry carries a `$6$` hash, as on every family.
+            assertThat(File(rootfs, "etc/shadow").readText().lines().any { it.startsWith("alice:\$6\$") }).isTrue()
+        }
+
     @Test
     fun `configureApkRepositories writes main and community for the pinned release`() =
         runTest {
@@ -267,18 +314,26 @@ class AlpineDistributionManagerTest {
         /** The scripted fake every spawn lands in; tests override [respond] to break things. */
         val scripted: ScriptedPtySpawner = scripted.apply { respond = { baseline(it) } }
         val rootDir = Files.createTempDirectory("alpine-distribution").toFile().apply { deleteOnExit() }
+        val storage = RuntimeStorageManager(rootDir, freeBytesProbe = { freeBytes() })
         val runtime =
             ProotRuntime(
                 rootDir,
                 fakeNativeLibraryDir(),
                 scripted,
-                storage = RuntimeStorageManager(rootDir, freeBytesProbe = { freeBytes() }),
+                storage = storage,
                 // The family the runtime's session argv and home directory are built around. ALPINE
                 // names /bin/sh and /home/alpine; without it the runtime defaults to Ubuntu's
                 // /bin/bash and /home/ubuntu, and the Alpine account the manager registers would
                 // never match the session the manager then probes.
                 family = DistroFamily.ALPINE,
             )
+
+        /**
+         * The account registry, from the same storage the manager was built with — the path
+         * [RuntimeStorageManager.accountsFile] owns, which is the one the graph passes and the
+         * accounts tests read back through.
+         */
+        val accountRegistry = AccountRegistry(storage.accountsFile)
         val distribution: DistributionManager =
             AlpineDistributionManager(
                 distro,
@@ -293,6 +348,7 @@ class AlpineDistributionManagerTest {
                 // harness reports when no tarball is pinned. The apk repair prologue does not exist,
                 // so there is no `ESSENTIAL_PROGRAMS` fixture to write either.
                 installer = null,
+                accountRegistry = accountRegistry,
             )
 
         init {
