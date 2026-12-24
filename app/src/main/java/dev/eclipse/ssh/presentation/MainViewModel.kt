@@ -4191,7 +4191,19 @@ class MainViewModel
          * plus its ordinal, so two shells on one host are told apart by something a person can read.
          */
         fun duplicateSession(tab: SessionTab) {
-            val host = uiState.value.hosts.firstOrNull { it.id == tab.hostId } ?: return
+            // The local Linux environment never sits in `hosts`: its profile is synthesized from the
+            // live userspace state, and the repository refuses to save it, so the lookup that answers
+            // for every SSH host has no entry for it. Without this branch a "New Terminal" tap on a
+            // running proot tab fell straight through `?: return` and did nothing at all - no second
+            // shell, no error, nothing - while the runtime below it happily supports N sessions
+            // (a fresh pty per spawn, a registry keyed per session). `connect` routes the synthesized
+            // profile to [connectLocal] the same as the first tab's dial did.
+            val host =
+                uiState.value.hosts.firstOrNull { it.id == tab.hostId }
+                    ?: linuxUserspace.graph
+                        ?.takeIf { LocalLinuxHost.isLocalHost(tab.hostId) }
+                        ?.let { LocalLinuxHost.hostProfile(it.distro) }
+                    ?: return
             val key =
                 java.util.UUID
                     .randomUUID()
