@@ -5,7 +5,7 @@ The per-section figures below are snapshots of the pass that wrote them and are 
 Where those snapshots call `lintRelease` clean, read §16.2: the warnings were real, four of them are declined on purpose and explained there, and the rest are dependency-freshness advisories that only a networked lint run can see. §16.2's "0 errors and 51 warnings" is that pass's figure, not a current one, and no lint count is re-derivable from this repository or from a CI run: `lintReportRelease` prints only the paths of the two reports it writes into `app/build/reports/`, and the `lint` job uploads nothing. The current count is whatever `./gradlew lintRelease` writes into `app/build/reports/` today — which is the one figure this block does not carry, because it is the one figure nothing here can re-derive.
 Kotlin 2.4.20 · AGP 9.4.1 · Gradle 9.8.0 · JDK 17 (CI pins Temurin 17.0.13) · Compose BOM 2026.09.00 · Hilt 2.60.1 · KSP 2.3.12 · Room 2.8.5 · Apache MINA SSHD 2.20.0 · BouncyCastle 1.86
 Every figure in this block is re-derivable rather than remembered: the SDK levels and the two version names are `app/build.gradle.kts`, the rest of the toolchain is `gradle/libs.versions.toml`, and the Gradle version is `gradle/wrapper/gradle-wrapper.properties`. A line in this block that disagrees with those files is the line that is wrong. `scripts/check-doc-figures.sh` re-derives them — this block, the README's counts, the `AboutLicenses` list, the workflow names the documents cite — and runs as the `docs` job of `ci.yml`, so a disagreement fails CI instead of standing until someone reads it again.
-The numbered sections end at §125, *The ink the renderer paints is checked now, and the check is arithmetic rather than a picture*; §124, *The grid cases run on a device now, and the two figures that count them say so*, is the change before it; §123, *The mouse is answered now, and the answer is the gesture the program named*, is the change before it; §122, *A mouse report is a gesture now, and the tracking mode decides which gestures exist*, is the change before it; §121, *The review has a pane now, and the pane is what makes a session readable*, is the change before it; §120, *A session is cut into the commands a reader reads, and the question a mark answers depends on what you are holding*, is the change before it; §119, *The marks answer the three questions a reader has, and the arithmetic is out of the view model*, is the change before that; §118, *A shell can say which line its own prompt is on, and the marks now move with the lines they describe*, is the change before that; §117, *An erase under reverse video filled with the swap, and the harness could not have seen it before it compared styles*, is the change before that; §116, *The replay harness answered about the emulator it was built from, and could not read a row with a link in it*, is the change before that; §115, *A link a program printed is a link now, and the tap asks before it goes anywhere*, is the change before that; §114, *The cursor's shape is the program's to choose, and `vim`'s insert mode is now distinguishable from its command mode*, is the change before that; §113, *The damage range is now asked to cover every row it changed, and the question has been seen to catch a missing one*, is the change before that; §112, *The width tables are generated from the Unicode data now, and the check has been seen to fail*, is the change before that; §111, *Every erase, insert, delete and scroll case is a line in a table now, and one of them is a case tmux reads differently*, is the change before that; §110, *The alternate screen came up tinted, and the switch moved the cursor the program had parked*, is the change before that; §109, *The replay harness could not see a colour, and the erase families cut wide characters*, is the change before that; §108, *A tmux pane's rewritten screen kept the ink the program had erased*, is the change before that; §107, *The signing key stays in the CI secret, and the on-demand path checks it before it signs*, is the change before that; §106, *Releasing 1.23.0*, is the version this file's header names; §96, *Releasing 1.22.0*, is the release before it, §95, *Releasing 1.21.0*, is the release before that, §94, *Releasing 1.20.0*, is the release before that, §93, *Releasing 1.19.0*, is the release before that, §92, *Releasing 1.18.0*, is the release before that, §91, *The split verifier asked `file` what architecture a binary was*, is the tooling fix that release carries, §90, *Releasing 1.17.0*, is the release before it, §89, *The pty was given back twice — and nine more endings that went wrong the same way*, is the userspace-endings cluster that one carries, and §88, *Releasing 1.16.0*, is the release before that, whose own three changes are §87, *Exporting a working account meant re-entering its key on the other side, and one file could only ever hold one account*, §86, *Closing one session asked first and closing every session did not*, and §85, *The window was cut in buffer lines and drawn in wrapped rows*; §84 is *Releasing 1.15.0*, the release before it. §1–§36 are a record of the passes that wrote them, and the narrative was not carried forward through 1.1.5–1.1.17 — so a reader looking for 1.1.12's crash-on-open will not find it below, and should not read §36's figures as current; what happened in that gap is recorded by the git history, the GitHub release bodies and the suites themselves rather than by a section here. The same goes for the symbols and line numbers a section names: they are the ones that existed when it was written, and a composable or a test file that has since been renamed or deleted is a rename, not an error in the report. §31.2's `FilesSessionSwitcher` and `FileBrowserHostTest` are the worked example — both were real, and both were replaced by `SessionChip` in `app/src/main/java/dev/eclipse/ssh/ui/files/FilesExplorerUi.kt` when the explorer was rebuilt on the shared provider abstraction. Grep the tree before trusting a name from these sections; the figures in the header block are the part that is checked.
+The numbered sections end at §126, *The Linux guest gets accounts now, and the registry that keeps them lives outside the rootfs*; §125, *The ink the renderer paints is checked now, and the check is arithmetic rather than a picture*, is the change before it; §124, *The grid cases run on a device now, and the two figures that count them say so*, is the change before it; §123, *The mouse is answered now, and the answer is the gesture the program named*, is the change before it; §122, *A mouse report is a gesture now, and the tracking mode decides which gestures exist*, is the change before it; §121, *The review has a pane now, and the pane is what makes a session readable*, is the change before it; §120, *A session is cut into the commands a reader reads, and the question a mark answers depends on what you are holding*, is the change before it; §119, *The marks answer the three questions a reader has, and the arithmetic is out of the view model*, is the change before that; §118, *A shell can say which line its own prompt is on, and the marks now move with the lines they describe*, is the change before that; §117, *An erase under reverse video filled with the swap, and the harness could not have seen it before it compared styles*, is the change before that; §116, *The replay harness answered about the emulator it was built from, and could not read a row with a link in it*, is the change before that; §115, *A link a program printed is a link now, and the tap asks before it goes anywhere*, is the change before that; §114, *The cursor's shape is the program's to choose, and `vim`'s insert mode is now distinguishable from its command mode*, is the change before that; §113, *The damage range is now asked to cover every row it changed, and the question has been seen to catch a missing one*, is the change before that; §112, *The width tables are generated from the Unicode data now, and the check has been seen to fail*, is the change before that; §111, *Every erase, insert, delete and scroll case is a line in a table now, and one of them is a case tmux reads differently*, is the change before that; §110, *The alternate screen came up tinted, and the switch moved the cursor the program had parked*, is the change before that; §109, *The replay harness could not see a colour, and the erase families cut wide characters*, is the change before that; §108, *A tmux pane's rewritten screen kept the ink the program had erased*, is the change before that; §107, *The signing key stays in the CI secret, and the on-demand path checks it before it signs*, is the change before that; §106, *Releasing 1.23.0*, is the version this file's header names; §96, *Releasing 1.22.0*, is the release before it, §95, *Releasing 1.21.0*, is the release before that, §94, *Releasing 1.20.0*, is the release before that, §93, *Releasing 1.19.0*, is the release before that, §92, *Releasing 1.18.0*, is the release before that, §91, *The split verifier asked `file` what architecture a binary was*, is the tooling fix that release carries, §90, *Releasing 1.17.0*, is the release before it, §89, *The pty was given back twice — and nine more endings that went wrong the same way*, is the userspace-endings cluster that one carries, and §88, *Releasing 1.16.0*, is the release before that, whose own three changes are §87, *Exporting a working account meant re-entering its key on the other side, and one file could only ever hold one account*, §86, *Closing one session asked first and closing every session did not*, and §85, *The window was cut in buffer lines and drawn in wrapped rows*; §84 is *Releasing 1.15.0*, the release before it. §1–§36 are a record of the passes that wrote them, and the narrative was not carried forward through 1.1.5–1.1.17 — so a reader looking for 1.1.12's crash-on-open will not find it below, and should not read §36's figures as current; what happened in that gap is recorded by the git history, the GitHub release bodies and the suites themselves rather than by a section here. The same goes for the symbols and line numbers a section names: they are the ones that existed when it was written, and a composable or a test file that has since been renamed or deleted is a rename, not an error in the report. §31.2's `FilesSessionSwitcher` and `FileBrowserHostTest` are the worked example — both were real, and both were replaced by `SessionChip` in `app/src/main/java/dev/eclipse/ssh/ui/files/FilesExplorerUi.kt` when the explorer was rebuilt on the shared provider abstraction. Grep the tree before trusting a name from these sections; the figures in the header block are the part that is checked.
 
 ---
 
@@ -12961,3 +12961,103 @@ compiling the variant and running it on a device remain a CI-window activity.
 sentence that counts them says what the five new ones cover. The JVM harness is unchanged at 767 methods green,
 because nothing under `app/src/test` changed. The type-check multiset is unchanged at 1 803 errors, the main
 source set not having been touched. `scripts/check-doc-figures.sh` reports all 204 claims agree.
+
+## 126. The Linux guest gets accounts now, and the registry that keeps them lives outside the rootfs
+
+§125 closed the terminal's own verification — the ink the renderer paints checked arithmetically, and
+`scripts/check-doc-figures.sh` reporting every claim it reads. This pass leaves the terminal and turns to
+the other half of the app, the Linux userspace, and records three things at once: the guest-accounts
+feature that landed there, the state of the release pipeline the feature was cut on, and the documentation
+figures this pass moved.
+
+**The pipeline was red on arrival, and the cause was one number.** The earlier keybar fix — PR #22, the one
+that taught the bar to obey the editor — updated the README's suite figure to 1,802 methods in 174 files, and
+the file count was wrong: the sources held 173. `scripts/check-doc-figures.sh` runs as the `docs` job of
+`ci.yml`, it reads the two sides the way a reader would, and it failed on that one claim. The release workflow
+is gated on CI — auto-release is cut only after CI concludes success — so it stopped rather than ship over a
+red gate. PR #23 corrected the count to 173, the docs job went green again, and the chain ran: v1.23.17, then
+v1.23.18, and the chain's last, v1.23.19, carries the keybar fix described below. A gate that refuses to ship
+over a disagreement is the gate doing its job; the miscount was the kind a check exists to catch, and it was
+caught.
+
+**The keybar bug PR #24 fixed was a layout fact below the frame.** `KeyRowScroller` wrapped each row's caps in
+a `Box`, and a Kotlin `Box` stacks its children at one corner: every cap of a row landed at the same spot, so
+the bar drew a single overlapping pile per row — one button however many caps were configured, two buttons for
+two rows — in the terminal and in the editor's preview alike, since both compose through `TerminalKeyRow`. The
+scroll modifier never arranges anything; the container does, and the container had been the wrong one. The
+wrapper is a `Row` now. What pins the fix is a geometric Robolectric test,
+`TerminalKeyRowLayoutRobolectricTest.kt`, because the pile is below the frame: a frame says which cell holds
+which cap, and every frame-level test stayed green while the screen drew the pile. The test compares geometry
+instead — within a row the left edge grows with reading order, and the second row sits below the first. Its
+first cut failed CI twice for instructive reasons: Truth's `assertWithMessage` takes `%s` placeholders, not
+`%d`, so the first case died in its own message before asserting anything; and a cap scrolled past the
+viewport's edge reports no usable position under Robolectric, so comparing the row's last cap compared a real
+coordinate against a zero. The order claim now rides on the first five caps of a row — CTRL through TAB —
+the ones that fit the viewport and report.
+
+**The guest-account engine keeps its registry outside the rootfs.** A guest account is a name, a hashed
+password and an elevation, and the hash is SHA-512 crypt (`$6$`), the one the guest's `pam_unix` verifies
+against — so a wrong implementation does not fail loudly at creation, it fails silently the first time the
+user runs `su` or `sudo` inside the rootfs and the password they just set is refused. That is why every vector
+in `PasswordHasherTest` is cross-checked between `openssl passwd -6` and glibc's own `crypt_r` — reached
+through perl's `crypt`, the exact function `pam_unix` calls — and the two references agree byte-for-byte on
+every default-rounds vector; Android ships no `crypt(3)`, so the file reproduces the algorithm rather than
+reaching for a library. The registry itself lives at `filesDir/linux/accounts.properties`, beside
+`state.properties`, *outside* the rootfs, and that placement is the whole design: the repair ladder's
+archive-writing rungs — restore missing files, rewrite the base system, reinstall — write archive members
+over the rootfs and could take the accounts with it if the accounts lived inside. So the registry is
+re-projected at start and after those rungs, and re-derived wholesale on import, because an imported rootfs's
+`/etc` files are the newer intent and a merge would keep accounts the import deliberately did not carry. The
+projection writes `/etc/passwd`, `/etc/group` and `/etc/shadow` plus each home and the skel seed, reusing the
+codebase's one atomic-write definition rather than another copy, and membership is the family's own elevation
+group — `sudo` (gid 27, `/bin/bash`) on the apt family, `wheel` (gid 10, `/bin/sh`) on Alpine — read off the
+`DistributionManager` interface rather than a family switch in the state machine. The `CREATE_ACCOUNTS` setup
+step is emitted only when the user asked for accounts, exactly as the extras step is emitted only when
+packages were ticked: empty selection, no step, no percentage moved. Its failures are thrown, not warned — the
+accounts are what the user asked for by name, and an install that reported success without them would be the
+"it installed" / "it works" conflation the pipeline exists to refuse.
+
+**One form, two surfaces, and the rules in one place.** The install dialog grows an "Accounts (optional)"
+section, and a management window — `LinuxAccountsActivity`, opened from a "Guest accounts" row under the
+core's own Stopped/Running gate — follows the promoted-window pattern. Both compose one form,
+`GuestAccountForm.kt`'s `AccountForm`, so the rules and the fields cannot drift between the two surfaces.
+Validation — username pattern, reserved names, eight-character password floor, confirmation — is mirrored in
+the UI and authoritative in the core: the UI is a fast path, and the core re-validates on
+creation. Plaintext passwords live only in composition memory for the length of the request — the pending list
+is `remember`, not `rememberSaveable`, since the saved-state bundle is serialized to disk — and are cleared in
+the same tap that installs.
+
+**The end-to-end path is driven, and then verified at the file level.** The driver's install flow fills the
+accounts section — one sudo account and one plain — through the same form a user drives, and the file-level
+and exec-path truth rides the verification instrumentation, which runs in the app's own process, the only
+place `filesDir` is readable without root. It asserts the registry file holds each account, the rootfs's
+`/etc` lines carry them, the shadow hash is `$6$`, each home exists, an elevated guest is in the sudo group,
+and `id`, `getent group sudo` and `su <guest>` reach each account through the real session argv.
+`docs/linux-userspace.md` gained its Accounts section, grounded in the committed code.
+
+**The compile errors, in the order CI found them.** CI is the compiler here — no build runs locally — and it
+found five, one layer at a time. A KDoc spelling `/etc/star` opened a nested comment: Kotlin block comments
+nest, where C's do not, so the closing marker answered the wrong opener and the file ended inside a comment
+nothing could close — and the cascade of "Unresolved reference" errors downstream was all that one sequence.
+`|=`, Java's operator and not Kotlin's: the val-then-OR shape runs every projection before combining, which
+is also what `|` was meant to say here, since `||` would short-circuit the side effects away. A stray comma
+inside an else block, one argument early. A `Set` accumulated with `+=` onto a `val`, a reassignment Kotlin
+refuses. A nullable map read, `fields["sudo"]`, called without the safe call. The first is a parse error and
+the rest are what it was hiding: a parse error stops the compiler before it can name anything else, and the
+compiler only reveals the next layer after the previous one closes. Closing the comment is what let it name
+the two at the end.
+
+**The figures.** The feature moved the suite, and this pass set the README to what the sources hold: 1,870
+JVM/Robolectric test methods in 180 files, where the README had said 1,804 in 174, and the twelfth settings
+screen — `LinuxAccountsActivity.kt` — where it had said eleven. `scripts/check-doc-figures.sh` reports all
+107 claims agree; the E2E matcher unittests run 97 green; `check-manifest.py`, `check-icons.py` and
+`check-instrumentation-keeps.sh` pass. No gradle build or test was run locally, per the repo's rule — CI on
+GitHub is the compiler.
+
+**What this does not claim.** No device has run the accounts E2E yet. The emulator run is a CI activity, the
+instrumentation that would verify the files and the `su`/`getent` path on a device is pending, and no device
+result is claimed for this pass. The guest accounts are guest-level identities: the kernel still sees the
+app's uid for everything, because the rootfs is fake-root under proot, so the feature gives PAM-authenticated
+identity, home directories and group membership inside the userspace — not kernel-level uid separation, and
+no sshd in the guest. And a keep-workspace reinstall rebuilds guest homes empty: the registry re-creates the
+directory and the skel seed, not the files inside.
