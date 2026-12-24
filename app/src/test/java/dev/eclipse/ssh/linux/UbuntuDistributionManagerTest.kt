@@ -1334,9 +1334,10 @@ class UbuntuDistributionManagerTest {
             assertThat(steps).contains(SetupStep.INSTALL_BASE_PACKAGES)
             assertThat(steps).doesNotContain(SetupStep.CREATE_ACCOUNTS)
             assertThat(harness.accountRegistry.list()).isEmpty()
+            // Setup always registers the app's own account beside root's — what must not be there
+            // is any guest account, and none was asked for.
             val passwd = File(harness.runtime.rootfsDir, "etc/passwd").readLines()
-            assertThat(passwd.size).isEqualTo(1)
-            assertThat(passwd.single().startsWith("root:")).isTrue()
+            assertThat(passwd.map { it.substringBefore(":") }).containsExactly("root", "ubuntu")
         }
 
     /**

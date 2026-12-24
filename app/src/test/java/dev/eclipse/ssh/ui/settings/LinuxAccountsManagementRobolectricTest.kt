@@ -6,8 +6,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -215,8 +215,12 @@ class LinuxAccountsManagementRobolectricTest {
         typeInto("Confirm password", "short")
         awaitText(shortPassword, describe = { "the short password was not named" })
 
-        compose.onNodeWithText(shortPassword).assertIsDisplayed()
-        compose.onNodeWithText("Change").assertIsNotEnabled()
+        // The error text's existence is the awaitText above; the button's state is fetched, not
+        // asserted into idleness — a focused field in a dialog window never stops blinking its
+        // cursor, and waitForIdle never settles on that (the PIN suite's pumpUntil is the shape).
+        pumpUntil(describe = { "the Change button never went down for a short password" }) {
+            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isEmpty()
+        }
     }
 
     /** A confirmation that does not match is named, and the Change button stays down. */
@@ -235,8 +239,11 @@ class LinuxAccountsManagementRobolectricTest {
         typeInto("Confirm password", "password2")
         awaitText(mismatchedConfirm, describe = { "the mismatch was not named" })
 
-        compose.onNodeWithText(mismatchedConfirm).assertIsDisplayed()
-        compose.onNodeWithText("Change").assertIsNotEnabled()
+        // Fetched, not asserted into idleness — the same reason the short-password case gives:
+        // the dialog's focused field blinks forever, and waitForIdle never settles on that.
+        pumpUntil(describe = { "the Change button never went down for a mismatched confirmation" }) {
+            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isEmpty()
+        }
     }
 
     /**
@@ -258,13 +265,16 @@ class LinuxAccountsManagementRobolectricTest {
 
         typeInto("New password", "password1")
         typeInto("Confirm password", "password1")
-        compose.waitForIdle()
 
-        // Both fields clear the rules: the button is armed, and the tap is the one that carries
-        // the plaintext out of the dialog.
-        compose.onNodeWithText("Change").assertIsEnabled()
+        // Both fields clear the rules: the button arms. Its arming is pumped-and-fetched rather
+        // than waited into idleness — a focused field in a dialog window never stops blinking its
+        // cursor, and waitForIdle never settles on that (the PIN suite's tapSave is the shape).
+        pumpUntil(describe = { "the Change button never armed with both fields valid" }) {
+            compose.onAllNodes(hasText("Change") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        // The tap is the one that carries the plaintext out of the dialog.
         compose.onNodeWithText("Change").performClick()
-        compose.waitForIdle()
+        pumpUntil(describe = { "the tap never reached the harness" }) { submitted != null }
 
         assertThat(submitted).isEqualTo("password1")
     }
