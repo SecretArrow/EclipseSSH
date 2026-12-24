@@ -17,6 +17,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -46,6 +47,12 @@ import dev.eclipse.ssh.ui.terminal.KeyBarSize as SettingsKeyBarSize
 /**
  * A horizontally scrolling wrapper that reports its drag state, so caps can dim while the row is
  * being dragged under the user's finger — the same affordance every platform's key row has.
+ *
+ * The content is laid out in a [Row], and that is the whole job of this wrapper's layout: a `Box`
+ * — which is what this used to be — stacks its children at one corner, so every cap of a row landed
+ * at the same spot and the bar drew a single overlapping pile per row: one button no matter how many
+ * caps were configured, two buttons for two rows. The scroll modifier alone never arranges anything;
+ * the container does.
  */
 @Composable
 internal fun KeyRowScroller(
@@ -54,7 +61,7 @@ internal fun KeyRowScroller(
 ) {
     val scrollState = rememberScrollState()
     var scrolling by remember { mutableStateOf(false) }
-    Box(
+    Row(
         Modifier
             .horizontalScroll(scrollState)
             .pointerInput(Unit) {
