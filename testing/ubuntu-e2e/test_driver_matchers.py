@@ -115,7 +115,7 @@ def _rail(active, containers=True):
 # LinuxUserspaceSection). Bounds are portrait values; only their ordering matters.
 SECTION = [
     Element({"text": "Linux userspace", "bounds": "[40,700][1040,760]"}),
-    Element({"text": "Ubuntu on this device", "bounds": "[160,820][700,880]"}),
+    Element({"text": "Linux on this device", "bounds": "[160,820][700,880]"}),
     Element({"text": "Not installed", "bounds": "[160,880][500,930]"}),
     Element({"text": "20.04 LTS", "bounds": "[160,950][400,1000]"}),
     Element({"text": "Install", "bounds": "[700,1350][900,1420]"}),
@@ -230,9 +230,9 @@ class InstallStateAcrossSurfaces(unittest.TestCase):
     # (UbuntuActivity's card): the bar, its back arrow, the card's header, then the
     # card's row - "Installing <distro>" over the step - and the trace row below.
     WINDOW_INSTALLING = [
-        Element({"text": "Ubuntu on this device", "bounds": "[155,190][588,250]"}),
+        Element({"text": "Linux on this device", "bounds": "[155,190][588,250]"}),
         Element({"content-desc": "Back", "bounds": "[24,190][120,286]"}),
-        Element({"text": "UBUNTU ON THIS DEVICE", "bounds": "[32,340][600,382]"}),
+        Element({"text": "LINUX ON THIS DEVICE", "bounds": "[32,340][600,382]"}),
         Element({"text": "Installing Ubuntu 22.04 LTS", "bounds": "[155,470][700,530]"}),
         Element({"text": "Downloading · 512.0 MB of 1.2 GB", "bounds": "[155,530][881,572]"}),
         Element({"text": "Install log", "bounds": "[220,900][520,960]"}),
@@ -241,10 +241,10 @@ class InstallStateAcrossSurfaces(unittest.TestCase):
     # The same window once the install has settled: the bar and the card's row now
     # carry the same string, which is the case the dedup collapses.
     WINDOW_SETTLED = [
-        Element({"text": "Ubuntu on this device", "bounds": "[155,190][588,250]"}),
+        Element({"text": "Linux on this device", "bounds": "[155,190][588,250]"}),
         Element({"content-desc": "Back", "bounds": "[24,190][120,286]"}),
-        Element({"text": "UBUNTU ON THIS DEVICE", "bounds": "[32,340][600,382]"}),
-        Element({"text": "Ubuntu on this device", "bounds": "[155,470][588,530]"}),
+        Element({"text": "LINUX ON THIS DEVICE", "bounds": "[32,340][600,382]"}),
+        Element({"text": "Linux on this device", "bounds": "[155,470][588,530]"}),
         Element({"text": "Installed and verified · stopped", "bounds": "[155,530][881,572]"}),
     ]
 
@@ -253,12 +253,12 @@ class InstallStateAcrossSurfaces(unittest.TestCase):
     # row's control - a merged button node, labelled "Open" and named after its row.
     LIST = [
         Element({"text": "LINUX USERSPACE", "bounds": "[32,1177][345,1219]"}),
-        Element({"text": "Ubuntu on this device", "bounds": "[155,1277][588,1340]"}),
+        Element({"text": "Linux on this device", "bounds": "[155,1277][588,1340]"}),
     ]
     LIST_INSTALLING = LIST + [
         Element({"text": "Installing Ubuntu 22.04 LTS · Downloading · 512.0 MB of 1.2 GB",
                  "bounds": "[155,1340][881,1382]"}),
-        Element({"text": "Open", "content-desc": "Ubuntu on this device",
+        Element({"text": "Open", "content-desc": "Linux on this device",
                  "bounds": "[888,1330][1043,1390]"}),
     ]
 
@@ -277,7 +277,7 @@ class InstallStateAcrossSurfaces(unittest.TestCase):
     def test_the_windows_bar_is_not_read_as_the_row(self):
         # The bar carries the row's own name, so the reader has to return the card's
         # row - the one below the card's header - and not the bar above it.
-        self.assertEqual(("Ubuntu on this device", "Installed and verified · stopped"),
+        self.assertEqual(("Linux on this device", "Installed and verified · stopped"),
                          self.driver.install_state(self.WINDOW_SETTLED))
 
     def test_the_deduped_view_is_why_the_pairing_is_built_on_the_raw_dump(self):
@@ -290,7 +290,7 @@ class InstallStateAcrossSurfaces(unittest.TestCase):
 
     def test_the_list_folds_the_state_into_its_summary_line(self):
         title, line = self.driver.install_state(self.LIST_INSTALLING)
-        self.assertEqual("Ubuntu on this device", title)
+        self.assertEqual("Linux on this device", title)
         self.assertEqual("alive", self.driver.install_state_kind(title, line))
         self.assertEqual("Installing Ubuntu 22.04 LTS · Downloading · 512.0 MB of 1.2 GB",
                          self.driver.install_label(self.LIST_INSTALLING))
@@ -331,7 +331,7 @@ class OpenWindowButton(unittest.TestCase):
     LIST = InstallStateAcrossSurfaces.LIST + [
         Element({"text": "Not installed · real bash, apt and git, on the device",
                  "bounds": "[155,1340][881,1382]"}),
-        Element({"text": "Open", "content-desc": "Ubuntu on this device",
+        Element({"text": "Open", "content-desc": "Linux on this device",
                  "bounds": "[888,1330][1043,1390]"}),
     ]
 
@@ -419,7 +419,7 @@ class InstallLogLines(unittest.TestCase):
         for text in ("Install log",
                      "3 event(s) · every line is a subsystem step or an error's own text,"
                      " scrubbed before it was recorded, so this is safe to attach to a bug report.",
-                     "Nothing recorded yet. Install or repair Ubuntu on this device and this "
+                     "Nothing recorded yet. Install or repair Linux on this device and this "
                      "becomes a timestamped trace of every download, extraction and apt step.",
                      "06:19:24",
                      "Copy", "Save", "Clear", "Close"):
@@ -1131,7 +1131,7 @@ class ActionButtonWalk(unittest.TestCase):
     # section: title and state row on screen, no action row anywhere in the dump.
     TOP = [
         Element({"text": "LINUX USERSPACE", "bounds": "[32,1177][345,1219]"}),
-        Element({"text": "Ubuntu on this device", "bounds": "[155,1277][588,1340]"}),
+        Element({"text": "Linux on this device", "bounds": "[155,1277][588,1340]"}),
         Element({"text": "Needs repair · a previous install was interrupted",
                  "bounds": "[155,1340][881,1382]"}),
         Element({"text": "Storage used", "bounds": "[155,1456][421,1519]"}),
@@ -1174,7 +1174,7 @@ class ActionButtonWalk(unittest.TestCase):
         self.assertEqual(1, len(self.driver.adb.swipes))
 
     def test_the_walk_still_finds_install_the_way_it_always_did(self):
-        top = [Element({"text": "Ubuntu on this device", "bounds": "[155,700][588,760]"}),
+        top = [Element({"text": "Linux on this device", "bounds": "[155,700][588,760]"}),
                Element({"text": "Not installed · real bash, apt and git",
                         "bounds": "[155,760][991,844]"}),
                Element({"text": "Settings", "bounds": "[917,2190][1043,2232]"})]

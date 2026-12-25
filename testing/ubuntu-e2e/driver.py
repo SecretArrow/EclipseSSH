@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The Ubuntu-installation E2E driver: drives the REAL app on an emulator through
-the REAL user flow - launch, Settings, the "Ubuntu on this device" window,
+the REAL user flow - launch, Settings, the "Linux on this device" window,
 Install, the confirmation dialog, the minutes-long download/extract/setup - and
 proves the result the same way a user would have to: by using it.
 
@@ -47,7 +47,7 @@ from adbutil import Adb  # noqa: E402  (shared guarded-adb layer)
 VERIFICATION_CLASS = "dev.eclipse.ssh.linux.UbuntuE2eVerificationTest"
 
 # The UI strings the driver keys on. They are the app's real labels: the rows and
-# buttons of the "Ubuntu on this device" window (UbuntuActivity, which the Settings
+# buttons of the "Linux on this device" window (UbuntuActivity, which the Settings
 # row opens), and - where the same state is also on the Settings list - that list's
 # one-line summary of it. A renamed label breaks the driver loudly rather than
 # silently tapping the wrong thing, which is the failure mode that matters here.
@@ -71,7 +71,7 @@ LABEL_LOCAL_CARD = "on this device · tap to open a terminal"
 # not searched for as a word: the app's error row can begin with "Installing"
 # ("Installing base packages failed (exit 100)"), so a substring search for the
 # Installing label can read a dead install as a live one.
-CARD_TITLE = "Ubuntu on this device"
+CARD_TITLE = "Linux on this device"
 # The window's card header, and the one string only the window draws: Settings labels
 # the section over the row ("LINUX USERSPACE"), where the window titles its card with
 # the screen's own name - and SettingsSection uppercases whatever it is given. This is
@@ -1283,11 +1283,11 @@ class E2eDriver:
         below lands on the row itself rather than on the header."""
         for _ in range(max_swipes):
             els = self.dump()
-            if self.find(els, "Ubuntu on this device", "Linux userspace"):
+            if self.find(els, "Linux on this device", "Linux userspace"):
                 return True
             self._scroll_swipe(els, span=(0.21, 0.58))
             time.sleep(1.2)
-        return self.visible("Ubuntu on this device", "Linux userspace")
+        return self.visible("Linux on this device", "Linux userspace")
 
     def require_linux_section(self, max_swipes=24):
         """scroll_to_linux_section, or the failure the phases reported blind.
@@ -1353,7 +1353,7 @@ class E2eDriver:
             raise RuntimeError("the Ubuntu row's Open button could not be tapped")
         if not self.wait_visible((WINDOW_HEADER,), 30, poll=2):
             raise RuntimeError(
-                "the Ubuntu on this device window did not open: no '%s' on screen"
+                "the Linux on this device window did not open: no '%s' on screen"
                 % WINDOW_HEADER)
         time.sleep(1)
 
@@ -1405,7 +1405,7 @@ class E2eDriver:
         return self.find(self.dump(), button, exact=True) is not None
 
     def start_install_via_ui(self, with_accounts=False):
-        """Settings -> the Ubuntu on this device window -> Install -> the
+        """Settings -> the Linux on this device window -> Install -> the
         confirmation dialog's Install. Returns once the Installing state is on
         screen, with the window left open on it: this is the screen a user watches
         an install on, and it is where the step lines and the progress bar are.
@@ -1515,7 +1515,7 @@ class E2eDriver:
 
     def install_state(self, elements):
         """The install row's state as (title, line under it), read structurally:
-        the row is either the card title 'Ubuntu on this device' (every settled
+        the row is either the card title 'Linux on this device' (every settled
         state) or 'Installing <distro>' (mid-install), and its state line is the
         text that follows it in dump order. On the Settings list the same row
         carries the title with the state in its summary line, so one reading
@@ -1742,7 +1742,7 @@ class E2eDriver:
 
     def _read_install_log(self, tag):
         """The install trace the app itself kept, read through the row that shows
-        it: Settings -> the Ubuntu on this device window -> "Install log" -> View.
+        it: Settings -> the Linux on this device window -> "Install log" -> View.
 
         This is the channel the ring was built for and, until this reader, the
         only one nobody had exercised. `UserspaceDiagnostics` writes to logcat
@@ -1789,7 +1789,7 @@ class E2eDriver:
             self._install_log_read["header"] = header
             path = os.path.join(self.out, "install-log-%s.txt" % tag)
             with open(path, "w") as fh:
-                fh.write("# %s\n# opened from Settings -> the Ubuntu on this device window -> %s\n" %
+                fh.write("# %s\n# opened from Settings -> the Linux on this device window -> %s\n" %
                          (time.strftime("%Y-%m-%d %H:%M:%S"), LABEL_INSTALL_LOG))
                 if header:
                     fh.write("# the app reports: %s\n" % header)
