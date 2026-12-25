@@ -1,21 +1,21 @@
 package dev.eclipse.ssh.ssh
 
 import com.google.common.truth.Truth.assertThat
-import java.security.SecureRandom
-import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.apache.sshd.client.ClientBuilder
+import org.apache.sshd.common.kex.BuiltinDHFactories
 import org.bouncycastle.crypto.AsymmetricCipherKeyPair
-import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator
 import org.bouncycastle.crypto.generators.MLDSAKeyPairGenerator
+import org.bouncycastle.crypto.generators.MLKEMKeyPairGenerator
 import org.bouncycastle.crypto.kems.MLKEMExtractor
 import org.bouncycastle.crypto.kems.MLKEMGenerator
+import org.bouncycastle.crypto.params.MLDSAKeyGenerationParameters
+import org.bouncycastle.crypto.params.MLDSAParameters
 import org.bouncycastle.crypto.params.MLKEMKeyGenerationParameters
 import org.bouncycastle.crypto.params.MLKEMParameters
 import org.bouncycastle.crypto.params.MLKEMPrivateKeyParameters
-import org.bouncycastle.crypto.params.MLDSAKeyGenerationParameters
-import org.bouncycastle.crypto.params.MLDSAParameters
 import org.bouncycastle.crypto.signers.MLDSASigner
 import org.junit.Test
+import java.security.SecureRandom
 
 /** The hybrid names [withPostQuantumHybridsFirst] moves to the front of the proposal. */
 private val POST_QUANTUM_NAMES =

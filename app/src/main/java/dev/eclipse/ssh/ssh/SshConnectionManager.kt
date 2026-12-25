@@ -241,6 +241,7 @@ class SshConnectionManager
          */
         private val modernKeyExchangeFactories: List<KeyExchangeFactory> =
             withPostQuantumHybridsFirst(client.keyExchangeFactories.without(legacyKeyExchanges))
+
         /**
          * The legacy key exchanges as SSHD factories, filtered by [OptionalFeature.isSupported] because
          * whether a JCE provider will do 1024-bit Diffie-Hellman at all is a property of the device.
