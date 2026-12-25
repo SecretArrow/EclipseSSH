@@ -107,10 +107,9 @@ jobs:
           else
             echo "::warning::no /dev/kvm on this runner - emulator will use TCG"
           fi
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v4.1.0
+      - uses: ./.github/actions/pinned-jdk
         with:
-          distribution: temurin
-          java-version: '17.0.13'
+          version: '17.0.13'
       - uses: gradle/actions/setup-gradle@v6
         with:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}

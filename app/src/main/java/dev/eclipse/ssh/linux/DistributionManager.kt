@@ -68,6 +68,29 @@ interface DistributionManager {
     ): SetupReport
 
     /**
+     * Installs [extras] into an *already-installed* userspace — the "Install Apps" button's engine.
+     *
+     * The install runs the extras step of [setup] plus the passes that make what it installed
+     * callable by name in the next terminal (the shebang-shim repair and the PATH/linker pass),
+     * without re-running the parts only a fresh rootfs needs: no account registration, no apt
+     * sources, no base packages. A user who never ticked anything at install time gets the same
+     * one-tap path to add apps later that the install dialog offered the first time.
+     *
+     * @param onStep invoked as the step begins, for the install screen's progress display
+     * @param onProgress invoked with the newest output line of the long-running commands
+     * @param extras the optional packages the user ticked; empty is refused (there is nothing
+     *   to install) rather than a no-op that reports success
+     * @return the warnings collected along the way; an empty list is not a promise that every
+     *   ticked app installed — a failed extra is a warning, never a failed run, the same contract
+     *   [setup]'s extras step holds
+     */
+    suspend fun installApps(
+        onStep: suspend (SetupStep) -> Unit = {},
+        onProgress: (String) -> Unit = {},
+        extras: List<OptionalPackage>,
+    ): SetupReport
+
+    /**
      * Whether setup has run to completion. Cheap and file-based — [healthProbe] is the expensive
      * truth, and this is the approximation the state machine reads at construction time.
      *
