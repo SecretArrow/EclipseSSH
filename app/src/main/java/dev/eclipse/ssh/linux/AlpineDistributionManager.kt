@@ -142,6 +142,31 @@ class AlpineDistributionManager(
     }
 
     /**
+     * [installApps] for an apk rootfs: the extras half of [setup], plus the guest PATH pass. The
+     * npm globals and vendor installers [UbuntuDistributionManager]'s version gains are skipped
+     * here for the same reason [installExtraPackages] skips them (the Alpine minirootfs has no
+     * Node.js the extras could ride on); the apt-mapped half installs by apk, and every command
+     * it writes is a real ELF binary that needs no shebang shim.
+     */
+    override suspend fun installApps(
+        onStep: suspend (SetupStep) -> Unit,
+        onProgress: (String) -> Unit,
+        extras: List<OptionalPackage>,
+    ): SetupReport {
+        val warnings = mutableListOf<String>()
+        if (extras.isEmpty()) {
+            // The same refusal Ubuntu's makes: an empty list is the caller's bug, not a no-op.
+            throw IllegalArgumentException("no apps selected")
+        }
+        runtime.resetSigsysLog()
+        requireOnline("installing apps")
+        onStep(SetupStep.INSTALL_EXTRA_PACKAGES)
+        installExtraPackages(extras, onProgress, warnings)
+        configureGuestPath(warnings)
+        return SetupReport(warnings.toList())
+    }
+
+    /**
      * Whether setup has run to completion: the account exists, the workspace is in place and the
      * repositories file carries our marker. Cheap and file-based — [healthProbe] is the expensive
      * truth. Never throws, for the same reason the Ubuntu manager's [isConfigured] never does.
