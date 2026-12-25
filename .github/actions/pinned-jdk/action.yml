@@ -1,0 +1,52 @@
+name: pinned-jdk
+description: >
+  Installs the pinned Temurin JDK from its GitHub release tarball instead of
+  actions/setup-java's Adoptium-API lookup. The Adoptium API has had
+  multi-hour outages ("temporarily offline" pages) that fail every job at
+  setup time; the release tarballs on github.com stayed downloadable
+  through them. This action is the repository's way of not being down when
+  a third-party metadata API is.
+runs:
+  using: composite
+  steps:
+    - name: Install Temurin JDK ${{ inputs.version }} (pinned tarball)
+      shell: bash
+      env:
+        JDK_VERSION: ${{ inputs.version }}
+      run: |
+        # The release tag carries the build in the tag name (jdk-17.0.13+11 ->
+        # jdk-17.0.13%2B11), and the asset name carries the platform triple.
+        # The .new file guard makes re-runs cheap on a warm runner: an
+        # existing marker file means the JDK is already in place.
+        set -euo pipefail
+        case "$JDK_VERSION" in
+          17.0.13) tag="jdk-17.0.13%2B11"; dir="jdk-17.0.13+11" ;;
+          21.0.5)  tag="jdk-21.0.5%2B11";  dir="jdk-21.0.5+11"  ;;
+          *) echo "pinned-jdk: no tarball mapping for $JDK_VERSION" >&2; exit 1 ;;
+        esac
+        root="$RUNNER_TEMP/pinned-jdk"
+        marker="$root/.installed-$JDK_VERSION"
+        if [ -f "$marker" ] && [ -x "$root/$dir/bin/javac" ]; then
+          echo "$root/$dir is already installed"
+        else
+          mkdir -p "$root"
+          # Asset names spell the build: OpenJDK17U-jdk_x64_linux_hotspot_17.0.13_11.tar.gz
+          build="${tag##*%2B}"
+          asset="OpenJDK${JDK_VERSION%%.*}U-jdk_x64_linux_hotspot_${JDK_VERSION}_${build}.tar.gz"
+          url="https://github.com/adoptium/temurin${JDK_VERSION%%.*}-binaries/releases/download/${tag}/${asset}"
+          echo "Downloading $url"
+          curl -fsSL --retry 3 --retry-delay 5 -o "$RUNNER_TEMP/pinned-jdk.tar.gz" "$url"
+          rm -rf "$root/$dir"
+          tar -xzf "$RUNNER_TEMP/pinned-jdk.tar.gz" -C "$root"
+          rm -f "$RUNNER_TEMP/pinned-jdk.tar.gz"
+          touch "$marker"
+        fi
+        jdk_home="$root/$dir"
+        echo "$jdk_home/bin" >> "$GITHUB_PATH"
+        echo "JAVA_HOME=$jdk_home" >> "$GITHUB_ENV"
+        "$jdk_home/bin/javac" -version
+        "$jdk_home/bin/java" -version
+inputs:
+  version:
+    description: 'The Temurin version to install (17.0.13, 21.0.5)'
+    required: true

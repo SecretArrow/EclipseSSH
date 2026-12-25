@@ -301,6 +301,42 @@ open class UbuntuDistributionManager(
     }
 
     /**
+     * [installApps] for an Ubuntu rootfs: the extras half of [setup], plus the two passes that
+     * make the result callable. Nothing that touches identity or sources runs — an installed
+     * userspace has its account, its apt lists and its mirrors, and re-running those against a
+     * live rootfs is how a Repair dialog gets manufactured.
+     *
+     * The order is [setup]'s own: extras first (apt, then Node-dependent globals, then vendor
+     * installers), the shebang repair after them (it exists to wrap what the extras just wrote),
+     * and the PATH/linker pass last of all. `eclipse-fix-shebangs` re-runs inside this too, so
+     * anything a *previous* terminal session left unwrapped gets the same one-pass treatment.
+     */
+    override suspend fun installApps(
+        onStep: suspend (SetupStep) -> Unit,
+        onProgress: (String) -> Unit,
+        extras: List<OptionalPackage>,
+    ): SetupReport {
+        val warnings = mutableListOf<String>()
+        if (extras.isEmpty()) {
+            // A refusal, not a silent success: an empty list is the caller's bug (a dialog
+            // confirmed with nothing ticked), and a no-op report would read as "installed".
+            throw IllegalArgumentException("no apps selected")
+        }
+        runtime.resetSigsysLog()
+        requireOnline("installing apps")
+        // The dpkg prologue [setup] runs before any package work: an interrupted install left
+        // half-configured is exactly as fatal to `apt-get install` here as it was there.
+        repairPackageState(warnings, onProgress)
+        onStep(SetupStep.INSTALL_EXTRA_PACKAGES)
+        installExtraPackages(extras, onProgress, warnings)
+        // After the extras, for the same reason setup runs it there: what the extras just wrote
+        // into /usr/bin and the home bin directories is what this pass wraps.
+        repairShebangShims(warnings)
+        configureGuestPath(warnings)
+        return SetupReport(warnings.toList())
+    }
+
+    /**
      * Whether setup has run to completion: the account exists, the workspace is in place and the
      * apt sources carry our marker. Cheap and file-based — [healthProbe] is the expensive truth.
      *
@@ -2255,37 +2291,84 @@ open class UbuntuDistributionManager(
             listOf(
                 "#!/bin/sh",
                 "# eclipse-fix-shebangs — written by Eclipse. Idempotent; safe to re-run.",
-                "# Wraps /usr/bin entries whose \"#!/usr/bin/env <interp>\" shebang cannot run",
-                "# under this proot, by exec-ing the interpreter directly from /usr/local/bin.",
+                "# Wraps executables whose \"#!/usr/bin/env <interp>\" shebang cannot run",
+                "# under this proot, by exec-ing the interpreter directly.",
+                "# /usr/bin entries get a wrapper in /usr/local/bin named after the command;",
+                "# entries in the home bin directories (pip --user, npm prefixes, vendor",
+                "# installers) get a sibling <name>.shim wrapper beside them, because",
+                "# /usr/local/bin is a system dir and a user's per-user commands are not",
+                "# system commands - the wrapper has to live where the PATH entry that",
+                "# already finds the script also finds the wrapper.",
                 "MARKER=\"# eclipse-shebang-shim\"",
                 "DEST=/usr/local/bin",
                 "mkdir -p \"\$DEST\" 2>/dev/null || exit 0",
                 "",
                 "make_wrapper() {",
-                "    name=\$1; interp=\$2",
+                "    name=\$1; interp=\$2; target=\$3",
                 "    [ -n \"\$interp\" ] || return 0",
                 "    f=\"\$DEST/\$name\"",
                 "    # Never clobber a file this app did not write.",
                 "    if [ -e \"\$f\" ] && ! head -n 1 \"\$f\" 2>/dev/null | grep -q \"^\$MARKER\"; then",
                 "        return 0",
                 "    fi",
-                "    printf '%s\\n#!/bin/sh\\nexec %s /usr/bin/%s \"\$@\"\\n' \"\$MARKER\" \"\$interp\" \"\$name\" > \"\$f\" \\",
+                "    printf '%s\\n#!/bin/sh\\nexec %s %s \"\$@\"\\n' \"\$MARKER\" \"\$interp\" \"\$target\" > \"\$f\" \\",
                 "        && chmod 0755 \"\$f\"",
+                "}",
+                "",
+                "# The same wrapper for a script outside /usr/bin: a sibling file beside the",
+                "# script itself, named <name> again but under this app's marker, so PATH -",
+                "# which already has the script's directory on it - finds the wrapper first",
+                "# only if the directory's own order says so. The wrapper execs the",
+                "# interpreter on the script's own full path.",
+                "make_sibling_shim() {",
+                "    script=\$1; interp=\$2",
+                "    [ -n \"\$interp\" ] || return 0",
+                "    [ -f \"\$script\" ] || return 0",
+                "    dir=\${script%/*}",
+                "    name=\${script##*/}",
+                "    f=\"\$dir/\$name.shim\"",
+                "    if [ -e \"\$f\" ] && ! head -n 1 \"\$f\" 2>/dev/null | grep -q \"^\$MARKER\"; then",
+                "        return 0",
+                "    fi",
+                "    printf '%s\\n#!/bin/sh\\nexec %s %s \"\$@\"\\n' \"\$MARKER\" \"\$interp\" \"\$script\" > \"\$f\" \\",
+                "        && chmod 0755 \"\$f\"",
+                "}",
+                "",
+                "interp_for() {",
+                "    case \"\$1\" in",
+                "        '#!/usr/bin/env node'*)    command -v node || true ;;",
+                "        '#!/usr/bin/env nodejs'*)  command -v nodejs || true ;;",
+                "        '#!/usr/bin/env python3'*) command -v python3 || true ;;",
+                "        '#!/usr/bin/env python'*)  command -v python || true ;;",
+                "        '#!/usr/bin/env bash'*)    command -v bash || true ;;",
+                "        '#!/usr/bin/env perl'*)    command -v perl || true ;;",
+                "        '#!/usr/bin/env ruby'*)    command -v ruby || true ;;",
+                "        *) '' ;;",
+                "    esac",
                 "}",
                 "",
                 "for f in /usr/bin/*; do",
                 "    [ -f \"\$f\" ] || continue",
                 "    name=\${f##*/}",
                 "    first=\$(head -n 1 \"\$f\" 2>/dev/null) || continue",
-                "    case \"\$first\" in",
-                "        '#!/usr/bin/env node'*)   make_wrapper \"\$name\" \"\$(command -v node || true)\" ;;",
-                "        '#!/usr/bin/env nodejs'*) make_wrapper \"\$name\" \"\$(command -v nodejs || true)\" ;;",
-                "        '#!/usr/bin/env python3'*) make_wrapper \"\$name\" \"\$(command -v python3 || true)\" ;;",
-                "        '#!/usr/bin/env python'*)  make_wrapper \"\$name\" \"\$(command -v python || true)\" ;;",
-                "        '#!/usr/bin/env bash'*)   make_wrapper \"\$name\" \"\$(command -v bash || true)\" ;;",
-                "        '#!/usr/bin/env perl'*)   make_wrapper \"\$name\" \"\$(command -v perl || true)\" ;;",
-                "        '#!/usr/bin/env ruby'*)   make_wrapper \"\$name\" \"\$(command -v ruby || true)\" ;;",
-                "    esac",
+                "    interp=\$(interp_for \"\$first\")",
+                "    [ -n \"\$interp\" ] && make_wrapper \"\$name\" \"\$interp\" \"/usr/bin/\$name\"",
+                "done",
+                "",
+                "# The home bin directories the PATH script already carries: every script",
+                "# with an env-shebang there gets a sibling shim, so a pip --user or vendor",
+                "# install is callable by name in the same terminal that has the directory",
+                "# on PATH. \$HOME is the session's own - the login shell reads this through",
+                "# runSessionCommand, whose HOME is the user the app runs as.",
+                "for dir in \"\$HOME/.local/bin\" \"\$HOME/.opencode/bin\" \"\$HOME/.cargo/bin\" \"\$HOME/.deno/bin\" \"/usr/local/bin\"; do",
+                "    [ -d \"\$dir\" ] || continue",
+                "    for f in \"\$dir\"/*; do",
+                "        [ -f \"\$f\" ] || continue",
+                "        case \"\$f\" in *.shim) continue ;; esac",
+                "        first=\$(head -n 1 \"\$f\" 2>/dev/null) || continue",
+                "        interp=\$(interp_for \"\$first\")",
+                "        [ -n \"\$interp\" ] && make_sibling_shim \"\$f\" \"\$interp\"",
+                "    done",
                 "done",
                 "",
                 "# Drop wrappers whose /usr/bin entry is gone — the package was removed.",
@@ -2294,6 +2377,16 @@ open class UbuntuDistributionManager(
                 "    head -n 1 \"\$f\" 2>/dev/null | grep -q \"^\$MARKER\" || continue",
                 "    name=\${f##*/}",
                 "    [ -e \"/usr/bin/\$name\" ] || rm -f \"\$f\"",
+                "done",
+                "",
+                "# Drop sibling shims whose script is gone — the tool was uninstalled.",
+                "for dir in \"\$HOME/.local/bin\" \"\$HOME/.opencode/bin\" \"\$HOME/.cargo/bin\" \"\$HOME/.deno/bin\" \"/usr/local/bin\"; do",
+                "    [ -d \"\$dir\" ] || continue",
+                "    for f in \"\$dir\"/*.shim; do",
+                "        [ -f \"\$f\" ] || continue",
+                "        script=\${f%.shim}",
+                "        [ -e \"\$script\" ] || rm -f \"\$f\"",
+                "    done",
                 "done",
                 "",
                 "# Refresh the linker cache so /usr/local/lib is live in ld.so.cache.",

@@ -21,6 +21,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.Article
 import androidx.compose.material.icons.filled.CheckCircle
@@ -177,6 +178,7 @@ class UbuntuActivity : SettingsDestinationActivity() {
         val ui by linuxUserspace.uiState.collectAsStateWithLifecycle()
         val installLog by linuxUserspace.installLog.collectAsStateWithLifecycle(emptyList())
         var confirmInstall by remember { mutableStateOf(false) }
+        var confirmInstallApps by remember { mutableStateOf(false) }
         var confirmUninstall by remember { mutableStateOf(false) }
         var showInstallLog by remember { mutableStateOf(false) }
 
@@ -518,6 +520,11 @@ class UbuntuActivity : SettingsDestinationActivity() {
                                 Text("Install")
                             }
                         is LinuxUserspaceState.Stopped -> {
+                            TextButton(onClick = { confirmInstallApps = true }) {
+                                Icon(Icons.Default.AddCircle, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Install apps")
+                            }
                             TextButton(onClick = { linuxUserspace.start() }) {
                                 Icon(Icons.Default.PlayArrow, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -526,6 +533,11 @@ class UbuntuActivity : SettingsDestinationActivity() {
                             TextButton(onClick = { linuxUserspace.restart() }) { Text("Restart") }
                         }
                         is LinuxUserspaceState.Running -> {
+                            TextButton(onClick = { confirmInstallApps = true }) {
+                                Icon(Icons.Default.AddCircle, null, Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text("Install apps")
+                            }
                             TextButton(onClick = { linuxUserspace.stop() }) {
                                 Icon(Icons.Default.Stop, null, Modifier.size(16.dp))
                                 Spacer(Modifier.width(6.dp))
@@ -744,6 +756,48 @@ class UbuntuActivity : SettingsDestinationActivity() {
                     ) { Text("Install") }
                 },
                 dismissButton = { TextButton(onClick = { confirmInstall = false }) { Text("Cancel") } },
+            )
+        }
+        if (confirmInstallApps) {
+            AlertDialog(
+                onDismissRequest = { confirmInstallApps = false },
+                title = { Text("Install apps") },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        // The install dialog's own cap and scroll: one checkbox per entry, two
+                        // lines each, taller than a phone's dialog shows whole.
+                        modifier =
+                            Modifier
+                                .heightIn(max = rememberDialogBodyMaxHeight(0.60f))
+                                .verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(
+                            "Each ticked app installs into ${distroTitle(ui)} with the distribution's " +
+                                "own package manager, then the app's install passes re-run so " +
+                                "everything is callable by name in the next terminal - PATH, " +
+                                "shebang wrappers and the linker cache, no manual setup. The " +
+                                "userspace is not reinstalled and any open terminal keeps running.",
+                        )
+                        PreinstallPicker(
+                            selectedIds = extraIds,
+                            unsupportedIds = unsupportedExtraIds,
+                            onSelectionChange = { extraIds = it },
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmInstallApps = false
+                            // Refused by the manager, not the dialog: an empty list is the
+                            // caller's bug (a confirm with nothing ticked), and the error
+                            // surface is where it belongs rather than a silent no-op report.
+                            linuxUserspace.installApps(selectedExtras)
+                        },
+                    ) { Text("Install") }
+                },
+                dismissButton = { TextButton(onClick = { confirmInstallApps = false }) { Text("Cancel") } },
             )
         }
         if (confirmUninstall) {

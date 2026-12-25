@@ -29,16 +29,20 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.mandatorySystemGestures
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -3349,7 +3353,22 @@ private fun TerminalScreen(
     // told the smaller size, exactly as it is told about a rotation. With the system bars hidden there
     // is nothing left in the safe area but the cutout, which is what makes the grid as tall as the
     // screen.
-    Column(modifier.fillMaxSize().background(termBg).safeDrawingPadding()) {
+    //
+    // The union with the mandatory system gestures, because the complaint this answers is the key
+    // row "hitting the menu bar at the bottom of the screen": while the bars are hidden (the default)
+    // the safe area collapses to almost nothing, but the bottom gesture zone a swipe-from-edge is
+    // reserved for stays reserved - the system can still take the gesture and swallow the touch that
+    // was aimed at the keys. The union pads above whichever is taller, so the keys sit clear of both
+    // the revealed bar and the gesture strip; when the bars are visible `navigationBars` is already
+    // the larger of the two and nothing moves.
+    Column(
+        modifier
+            .fillMaxSize()
+            .background(termBg)
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.union(WindowInsets.mandatorySystemGestures),
+            ),
+    ) {
         TerminalTabStrip(
             tabs = state.tabs,
             activeTab = activeTab,

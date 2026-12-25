@@ -253,6 +253,69 @@ class LinuxUserspaceManager(
         }
 
     /**
+     * Installs [extras] into the *installed* userspace — the engine behind the "Install Apps"
+     * button. The complement of [install]: no rootfs half, no download, no state trajectory —
+     * the extras step alone, then the shim/PATH passes that make the result callable by name
+     * in the next terminal.
+     *
+     * Gated on the states an installed userspace sits in (Stopped, Starting, Running, and
+     * NeedsRepair — a repairable one is still an installed one, and the dpkg prologue
+     * [UbuntuDistributionManager.repairPackageState] runs first is exactly what a
+     * half-configured dpkg state needs before it can accept new packages). Installing and
+     * NotInstalled refuse, same sentence either way: one is mid-flight already, the other has
+     * no rootfs to install into, and neither is fixable by this call.
+     *
+     * Serialized on the same transition mutex as [install] and [repair]: one apps-install at a
+     * time, and one that never runs concurrently with an install or a state change. The storage
+     * install lock is *not* taken — it exists to make one rootfs download and one extract
+     * happen once, and neither happens here.
+     *
+     * No state transition at all on success: the userspace stays exactly where it was
+     * (Running stays Running — an active terminal's session is not disturbed by an
+     * `apt-get install` on the same rootfs). A failure leaves the state alone too: the
+     * userspace itself did not break, the app installation did, and the caller's error
+     * surface is where that belongs.
+     */
+    suspend fun installApps(extras: List<OptionalPackage>): SetupReport =
+        transition.withLock {
+            val current = _state.value
+            check(
+                current is LinuxUserspaceState.Stopped ||
+                    current is LinuxUserspaceState.Starting ||
+                    current is LinuxUserspaceState.Running ||
+                    current is LinuxUserspaceState.NeedsRepair,
+            ) {
+                "installing apps is only possible on an installed userspace, not $current"
+            }
+            var setupStep = SetupStep.INSTALL_EXTRA_PACKAGES
+            val report =
+                distribution.installApps(
+                    onStep = { step ->
+                        // The install screen's SettingUp label carries the phase; extras-only rides
+                        // the same surface a Repair's setup does, which is the closest precedent.
+                        setupStep = step
+                        _state.value = LinuxUserspaceState.Installing(LinuxInstallStep.SettingUp(step), InstallPlan.SETUP_ONLY)
+                    },
+                    onProgress = { line ->
+                        // Conflated by the StateFlow, as every setup's lines are: a burst of apt
+                        // output collapses to the newest line a watcher wants to see.
+                        _state.value =
+                            LinuxUserspaceState.Installing(
+                                LinuxInstallStep.SettingUp(setupStep, line.take(120)),
+                                InstallPlan.SETUP_ONLY,
+                            )
+                    },
+                    extras = extras,
+                )
+            // The state the button found the userspace in is the state it stays in: an
+            // apps-install is not a lifecycle event, and a Running userspace with a live
+            // terminal on it must not be knocked back to Stopped by the button that just
+            // installed a package into it.
+            _state.value = current
+            return report
+        }
+
+    /**
      * Marks the userspace active after verifying it still works. Starting is not ceremonial: the
      * health probe is what distinguishes "Stopped and fine" from "Stopped since the rootfs got
      * corrupted", and Running is the state the foreground service is held in.

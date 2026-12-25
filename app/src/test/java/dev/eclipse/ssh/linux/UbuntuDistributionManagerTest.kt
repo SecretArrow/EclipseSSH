@@ -1724,6 +1724,73 @@ class UbuntuDistributionManagerTest {
             assertThat(harness.scripted.commands.any { it.contains("eclipse-fix-shebangs") }).isTrue()
         }
 
+    /**
+     * The "Install Apps" engine: extras into an *installed* userspace, plus the callable passes.
+     * The install-apps path must not re-run identity or sources work — an installed rootfs has
+     * its account, its apt lists and its mirrors, and the one command set that proves the
+     * difference is exactly what these assertions read: the extras' own commands, the shim
+     * repair, and *no* REGISTER_USER-phase commands like the base packages' install.
+     */
+    @Test
+    fun `installApps installs the ticked apps and reruns the callable passes`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+            harness.scripted.respond = { command ->
+                if (command == "node --version") 0 to "v24.4.1\n" else baseline(command)
+            }
+            val steps = mutableListOf<SetupStep>()
+
+            val report =
+                harness.distribution.installApps(
+                    onStep = { steps += it },
+                    extras = listOf(OptionalPackage.OPENCODE),
+                )
+
+            assertThat(steps).contains(SetupStep.INSTALL_EXTRA_PACKAGES)
+            assertThat(steps).doesNotContain(SetupStep.REGISTER_USER)
+            assertThat(harness.scripted.commands)
+                .contains("apt-get install -y --no-install-recommends nodejs npm")
+            assertThat(harness.scripted.commands).contains("npm install -g opencode-ai")
+            // The callable passes re-ran: the shebang repair and the PATH files it maintains.
+            assertThat(harness.scripted.commands.any { it.contains("eclipse-fix-shebangs") }).isTrue()
+            assertThat(File(harness.runtime.rootfsDir, "etc/profile.d/00-eclipse-path.sh").readText())
+                .contains("\$HOME/.local/bin")
+            assertThat(report.warnings).isEmpty()
+        }
+
+    /** The refusal: an empty selection is the caller's bug, not a no-op that reports success. */
+    @Test
+    fun `installApps refuses an empty selection`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            val thrown = runCatching { harness.distribution.installApps(extras = emptyList()) }.exceptionOrNull()
+
+            assertThat(thrown).isInstanceOf(IllegalArgumentException::class.java)
+        }
+
+    /**
+     * The repair script's home-bin half: a script a user's own installer wrote into a home bin
+     * directory gets a sibling shim, not nothing - the gap that left a pip --user or vendor
+     * command dead by name in the very directory PATH already carried.
+     */
+    @Test
+    fun `the shebang repair script wraps scripts in the home bin directories`() =
+        runTest {
+            val harness = Harness(distro(arch = "arm64"))
+
+            harness.distribution.setup()
+
+            val script = File(harness.runtime.rootfsDir, "usr/local/bin/eclipse-fix-shebangs").readText()
+            assertThat(script).contains("make_sibling_shim")
+            assertThat(script).contains("\$HOME/.local/bin")
+            assertThat(script).contains("\$HOME/.opencode/bin")
+            // The sibling shim is named <name>.shim beside the script, and the stale sweep removes
+            // one whose script is gone - the same lifecycle the /usr/bin wrappers have.
+            assertThat(script).contains("*.shim")
+            assertThat(script).contains("\${f%.shim}")
+        }
+
     @Test
     fun `the profile script carries the home-relative bin directories`() =
         runTest {

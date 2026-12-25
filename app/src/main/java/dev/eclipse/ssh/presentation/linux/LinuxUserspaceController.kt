@@ -355,6 +355,16 @@ class LinuxUserspaceController
             accounts: List<LinuxAccountRequest> = emptyList(),
         ) = act("Install") { _installWarnings.value = it.install(extras, accounts).warnings }
 
+        /**
+         * Installs [extras] into the *already-installed* userspace — the "Install Apps" button's
+         * verb. The same contract [install] holds for warnings: every failure of a single app is a
+         * warning on the report the settings screen surfaces, never a failed run, so a partial
+         * install is a success with a list, and the user reads the list. An empty [extras] is the
+         * caller's bug (a dialog confirmed with nothing ticked) and throws inside [act], which
+         * reports it as the error it is rather than pretending it installed.
+         */
+        fun installApps(extras: List<OptionalPackage>) = act("Install apps") { _installWarnings.value = it.installApps(extras).warnings }
+
         /** Starts the userspace: verifies health, then holds it open for terminal sessions. */
         fun start() = act("Start") { it.start() }
 
