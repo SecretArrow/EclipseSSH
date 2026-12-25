@@ -218,6 +218,20 @@ class AlgorithmCatalogTest {
     }
 
     @Test
+    fun `the post-quantum hybrids are among the key exchanges this device offers`() {
+        // The hint row and the chip picker are built from `supportedAlgorithmNames`, so this is the
+        // test that says a user who wants to pin a hybrid by name can find it there. It walks the same
+        // `isSupported` gate the connect path walks, so a name listed here is a name the session can
+        // actually be told to prefer - and a runtime where the hybrids stopped resolving would fail
+        // here rather than silently disappearing from the picker.
+        val offered = supportedAlgorithmNames(AlgorithmKind.KEX)
+        assertThat(offered).contains("mlkem768x25519-sha256")
+        // And a hybrid typed by name must survive the review the field applies, because a suggestion
+        // the validator then rejected would be worse than no suggestion at all.
+        assertThat(reviewAlgorithmList(AlgorithmKind.KEX, "mlkem768x25519-sha256").isAcceptable).isTrue()
+    }
+
+    @Test
     fun `every kind has words for the field it labels`() {
         // The four are shown as labelled fields with help text underneath. An empty label or help string
         // would ship as a field with no name, which is the one thing worse than an unexplained one.
