@@ -401,6 +401,17 @@
             android:name=".ui.settings.UbuntuActivity"
             android:exported="false"
             android:parentActivityName=".MainActivity" />
+        <!--
+          The guest accounts, and the one window in this block opened by another window of the
+          same block: it is reached from the userspace screen's own "Guest accounts" row, under
+          the same state gate the core draws for account mutations. It sits beside the userspace
+          screen because it is that screen's second half - the accounts the install dialog starts
+          are the ones this window manages.
+        -->
+        <activity
+            android:name=".ui.settings.LinuxAccountsActivity"
+            android:exported="false"
+            android:parentActivityName=".MainActivity" />
 
         <!--
           The Add / Edit host form, and the one entry in this file that Settings does not

@@ -1198,6 +1198,265 @@ class ActionButtonWalk(unittest.TestCase):
         self.assertTrue(1990 <= y <= 2110, y)
 
 
+class GuestAccountFormMatchers(unittest.TestCase):
+    """The install dialog's account form and the management screen's rows.
+
+    The form's two buttons are the trap these tests exist for. The section's
+    reveal button carries the form's submit label as its TEXT ("Add account")
+    and its own name as its content-desc ("Add an account"); the submit button
+    carries "Add" as its text and the section's name as its content-desc. A text
+    match for either button is the *other* button by construction - the same
+    shape as the loose "Install" match that opened the trace dialog instead of
+    the action row (run 35061538315) - so both are matched on content-desc
+    alone, and these tests pin that the content-desc match tells them apart."""
+
+    # The section with the form revealed: each field's label over its editable,
+    # the sudo row, and the submit button. Bounds are plausible portrait values;
+    # only their ordering and the label/field pairing matter.
+    FORM_OPEN = [
+        Element({"text": "Accounts (optional)", "bounds": "[40,900][400,950]"}),
+        Element({"text": "Logins for inside the guest — plain accounts for everyday use, and sudo accounts whose "
+                         "elevation the guest's sudoers acts on.",
+                 "bounds": "[40,950][1040,1050]"}),
+        Element({"text": "Username", "bounds": "[40,1060][200,1100]"}),
+        Element({"class": "android.widget.EditText", "editable": "true", "bounds": "[40,1100][1040,1180]"}),
+        Element({"text": "Password", "bounds": "[40,1200][200,1240]"}),
+        Element({"class": "android.widget.EditText", "editable": "true", "bounds": "[40,1240][1040,1320]"}),
+        Element({"text": "Confirm password", "bounds": "[40,1340][320,1380]"}),
+        Element({"class": "android.widget.EditText", "editable": "true", "bounds": "[40,1380][1040,1460]"}),
+        Element({"text": "sudo access", "bounds": "[40,1480][300,1520]"}),
+        Element({"text": "The guest's sudoers acts on this flag — the account can run commands as root",
+                 "bounds": "[40,1520][1040,1580]"}),
+        Element({"text": "Add", "content-desc": "Add account", "bounds": "[40,1600][200,1660]"}),
+    ]
+
+    # The section with the form closed: the reveal button, whose TEXT is the
+    # submit's content-desc - the pair the content-desc match keeps apart.
+    FORM_CLOSED = [
+        Element({"text": "Accounts (optional)", "bounds": "[40,900][400,950]"}),
+        Element({"text": "Logins for inside the guest — plain accounts for everyday use.",
+                 "bounds": "[40,950][1040,1050]"}),
+        Element({"text": "Add account", "content-desc": "Add an account", "bounds": "[40,1060][320,1120]"}),
+    ]
+
+    def setUp(self):
+        self.driver = driver.E2eDriver.__new__(driver.E2eDriver)
+        self.tapped = []
+        self.driver.adb = _RecordingAdb(self.tapped)
+
+    # -- the two buttons, told apart by content-desc -------------------------
+
+    def test_the_reveal_is_matched_by_its_content_desc(self):
+        hit = self.driver._by_content_desc(self.FORM_CLOSED, driver.BUTTON_SHOW_ACCOUNT_FORM)
+        self.assertIsNotNone(hit)
+        # Its own text is the submit's label - which is exactly why the match is
+        # on the content-desc and not on the text.
+        self.assertEqual("Add account", hit.attrs["text"])
+
+    def test_the_submit_is_matched_by_its_content_desc(self):
+        hit = self.driver._by_content_desc(self.FORM_OPEN, driver.BUTTON_ADD_ACCOUNT)
+        self.assertIsNotNone(hit)
+        self.assertEqual("Add", hit.attrs["text"])
+
+    def test_a_text_match_would_take_the_reveal_for_the_submit(self):
+        # Pinned, not endorsed: the reveal's TEXT is "Add account", so the
+        # closed-section dump satisfies find() for the submit's label. This is
+        # the trap the content-desc match exists to avoid.
+        self.assertEqual("Add account",
+                         self.driver.find(self.FORM_CLOSED, driver.BUTTON_ADD_ACCOUNT).attrs["text"])
+        # And the content-desc match does not fall into it: the reveal's
+        # content-desc is "Add an account", which is not "Add account".
+        self.assertIsNone(self.driver._by_content_desc(self.FORM_CLOSED, driver.BUTTON_ADD_ACCOUNT))
+
+    def test_each_content_desc_resolves_to_its_own_button(self):
+        self.assertIsNotNone(self.driver._by_content_desc(self.FORM_CLOSED, driver.BUTTON_SHOW_ACCOUNT_FORM))
+        self.assertIsNone(self.driver._by_content_desc(self.FORM_CLOSED, driver.BUTTON_ADD_ACCOUNT))
+        self.assertIsNotNone(self.driver._by_content_desc(self.FORM_OPEN, driver.BUTTON_ADD_ACCOUNT))
+
+    # -- account_field: the shapes a labelled field arrives in ---------------
+
+    def test_a_field_whose_node_reads_its_label_is_found(self):
+        els = [Element({"class": "android.widget.EditText", "text": "Username",
+                        "bounds": "[40,1100][1040,1180]"})]
+        hit = self.driver.account_field(els, driver.LABEL_FIELD_USERNAME)
+        self.assertIsNotNone(hit)
+        self.assertEqual("Username", hit.attrs["text"])
+
+    def test_a_field_whose_content_desc_reads_its_label_is_found(self):
+        els = [Element({"class": "android.widget.EditText", "content-desc": "Username",
+                        "bounds": "[40,1100][1040,1180]"})]
+        hit = self.driver.account_field(els, driver.LABEL_FIELD_USERNAME)
+        self.assertIsNotNone(hit)
+
+    def test_a_separate_label_node_finds_the_nearest_editable(self):
+        # The label is its own node and two editables sit below it: the field
+        # the label owns is the NEAREST by vertical centre, not the first.
+        els = [
+            Element({"text": "Username", "bounds": "[40,1060][200,1100]"}),
+            Element({"class": "android.widget.EditText", "editable": "true",
+                     "bounds": "[40,1100][1040,1180]"}),   # the owned field (nearest)
+            Element({"class": "android.widget.EditText", "editable": "true",
+                     "bounds": "[40,1300][1040,1380]"}),   # a field further below (not it)
+        ]
+        hit = self.driver.account_field(els, driver.LABEL_FIELD_USERNAME)
+        self.assertIsNotNone(hit)
+        self.assertEqual(1100, hit.rect[1])
+
+    def test_the_form_fixture_resolves_every_field_by_its_label(self):
+        for label, top in ((driver.LABEL_FIELD_USERNAME, 1100),
+                           (driver.LABEL_FIELD_PASSWORD, 1240),
+                           (driver.LABEL_FIELD_CONFIRM, 1380)):
+            hit = self.driver.account_field(self.FORM_OPEN, label)
+            self.assertIsNotNone(hit, label)
+            self.assertEqual(top, hit.rect[1], label)
+
+    def test_a_missing_label_finds_no_field(self):
+        self.assertIsNone(self.driver.account_field(self.FORM_CLOSED, driver.LABEL_FIELD_USERNAME))
+
+    # -- account_badge --------------------------------------------------------
+
+    def test_the_badge_follows_the_name_in_dump_order(self):
+        row = [
+            Element({"text": "e2eguest", "bounds": "[40,100][300,150]"}),
+            Element({"text": "sudo", "bounds": "[310,110][380,150]"}),
+            Element({"text": "uid 1000 · /home/e2eguest", "bounds": "[40,160][600,210]"}),
+            Element({"content-desc": "sudo access for e2eguest", "bounds": "[900,100][1000,200]"}),
+            Element({"content-desc": "Delete e2eguest", "bounds": "[1000,100][1060,200]"}),
+        ]
+        self.assertEqual("sudo", self.driver.account_badge(row, "e2eguest"))
+
+    def test_a_plain_row_reads_plain(self):
+        row = [Element({"text": "e2eplain"}), Element({"text": "plain"})]
+        self.assertEqual("plain", self.driver.account_badge(row, "e2eplain"))
+
+    def test_a_name_that_is_not_on_screen_has_no_badge(self):
+        self.assertIsNone(self.driver.account_badge(self.FORM_OPEN, "nosuchuser"))
+
+    def test_the_switch_description_is_not_mistaken_for_the_badge(self):
+        # The switch's content-desc names the account and the word "sudo"; the
+        # badge is the text node after the name, not the switch's description.
+        row = [
+            Element({"text": "e2eplain", "bounds": "[40,100][300,150]"}),
+            Element({"text": "plain", "bounds": "[310,110][380,150]"}),
+            Element({"content-desc": "sudo access for e2eplain", "bounds": "[900,100][1000,200]"}),
+        ]
+        self.assertEqual("plain", self.driver.account_badge(row, "e2eplain"))
+
+    # -- the management window's entry ---------------------------------------
+
+    def test_the_guest_accounts_open_button_is_taken_by_its_name(self):
+        window = [
+            Element({"text": "Guest accounts", "bounds": "[40,1400][400,1450]"}),
+            Element({"text": "2 account(s) · sudoers and plain accounts inside the guest",
+                     "bounds": "[40,1450][900,1500]"}),
+            Element({"text": "Open", "content-desc": "Guest accounts", "bounds": "[888,1400][1043,1460]"}),
+        ]
+        hit = self.driver._accounts_open_button(window)
+        self.assertIsNotNone(hit)
+        self.assertEqual("Open", hit.attrs["text"])
+
+    def test_the_row_title_alone_is_not_tappable(self):
+        # A dump whose button has scrolled out of view: the title is not
+        # tappable, so taking it would be a tap the driver could lose silently.
+        title_only = [Element({"text": "Guest accounts", "bounds": "[40,1400][400,1450]"})]
+        self.assertIsNone(self.driver._accounts_open_button(title_only))
+
+    # -- the instrumentation spec --------------------------------------------
+
+    def test_the_account_spec_is_username_password_elevation(self):
+        self.assertEqual("e2eguest:e2e-sudo-pass1:sudo,e2eplain:e2e-plain-pass2:plain",
+                         driver.account_spec())
+
+    def test_the_account_spec_reads_a_custom_list(self):
+        self.assertEqual("alice:password1:plain,bob:password2:sudo",
+                         driver.account_spec((("alice", "password1", False),
+                                              ("bob", "password2", True))))
+
+    # -- the sudo toggle is found by its label --------------------------------
+
+    def test_the_sudo_toggle_is_found_by_its_label(self):
+        hit = self.driver.find(self.FORM_OPEN, driver.LABEL_SUDO_TOGGLE)
+        self.assertIsNotNone(hit)
+        self.assertEqual("sudo access", hit.attrs["text"])
+
+    def test_the_sudo_explainer_is_not_the_toggle(self):
+        # The explainer under the toggle mentions sudoers but not "sudo access",
+        # so the label match lands on the toggle row, not the explanation.
+        hit = self.driver.find(self.FORM_OPEN, driver.LABEL_SUDO_TOGGLE)
+        self.assertNotIn("sudoers", hit.attrs.get("text", ""))
+
+    # -- the accounts the run types must clear the form's own rules -----------
+
+    def test_the_guest_accounts_fixture_clears_the_forms_rules(self):
+        # The driver types these into the form, and the form disables its Add
+        # button while a field breaks a rule - so an account the form would
+        # refuse is an install that silently gets no accounts, and the failure
+        # surfaces minutes later as a missing line in /etc/passwd. Pin the
+        # fixture against the rules the form mirrors (GuestAccountForm.kt): a
+        # lowercase-letter-or-underscore-first username of 1..32 characters from
+        # [a-z0-9_-], a password of at least the core's floor, neither name
+        # reserved. The pattern and the reserved set are restated here rather
+        # than imported because they are the form's private mirror of the core's
+        # rules, and a drift between the two is exactly what this should catch.
+        pattern = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
+        reserved = {"root", "ubuntu", "debian", "alpine"}
+        self.assertGreaterEqual(len(driver.GUEST_ACCOUNTS), 2)
+        sudo_count = 0
+        for username, password, sudo in driver.GUEST_ACCOUNTS:
+            self.assertTrue(pattern.match(username), username)
+            self.assertNotIn(username, reserved, username)
+            self.assertGreaterEqual(len(password), 8, username)
+            sudo_count += 1 if sudo else 0
+        # One elevated and one plain, so a single install exercises both the
+        # elevation group's member line and the plain private group.
+        self.assertGreaterEqual(sudo_count, 1)
+        self.assertLess(sudo_count, len(driver.GUEST_ACCOUNTS))
+
+    # -- the walk that brings a below-the-fold control up ---------------------
+
+    def test_scroll_until_swipes_until_the_finder_matches(self):
+        # The section's reveal button sits below the dialog body's fold, so the
+        # walk swipes until it is on screen: one swipe here, because the button
+        # is in the next screenful.
+        before = [Element({"text": "Accounts (optional)", "bounds": "[40,900][400,950]"})]
+        after = before + [Element({"text": "Add account", "content-desc": "Add an account",
+                                   "bounds": "[40,1060][320,1120]"})]
+        adb = _RevealOnSwipeAdb(before, after)
+        self.driver.adb = adb
+        real_sleep = driver.time.sleep
+        driver.time.sleep = lambda *_: None
+        try:
+            _els, hit = self.driver._scroll_until(
+                lambda d: self.driver._by_content_desc(d, driver.BUTTON_SHOW_ACCOUNT_FORM))
+        finally:
+            driver.time.sleep = real_sleep
+        self.assertIsNotNone(hit)
+        self.assertEqual(1, adb.swipes)
+
+
+class _RevealOnSwipeAdb:
+    """A dump that gains the reveal button only after a swipe, like the dialog
+    body's fold: the section's button is below it until the walk scrolls. Used
+    by the _scroll_until test, which is otherwise about the walk, not the dump."""
+
+    def __init__(self, before, after):
+        self.before = before
+        self.after = after
+        self.swipes = 0
+        self.swiped = False
+
+    def ui_dump(self):
+        return self.after if self.swiped else self.before
+
+    def swipe(self, x1, y1, x2, y2, duration):
+        self.swipes += 1
+        self.swiped = True
+        return True
+
+    def tap(self, x, y):
+        return True
+
+
 class _DfAdb:
     def __init__(self, out, rc=0):
         self.out = out

@@ -76,6 +76,9 @@ class RootfsTransferTest {
                 // Wired as the graph wires it, so the repair pass this harness exercises runs the
                 // programme-restore step rather than reporting it as a warning it cannot act on.
                 installer = installer,
+                // And the account registry from the same storage, as the graph passes it: the
+                // import's re-derivation replaces the file both instances read and write.
+                accountRegistry = AccountRegistry(storage.accountsFile),
             )
         val processes = LinuxProcessManager()
         val workspace = LinuxWorkspaceManager(runtime, storage)
@@ -253,6 +256,49 @@ class RootfsTransferTest {
             // The installer's own staging directory was never involved: sharing it would have made the
             // installed tree report itself as not extracted for the length of the import.
             assertThat(harness.storage.stagingDir.exists()).isFalse()
+        }
+
+    /**
+     * The registry is re-derived from the imported tree's own account files and replaced wholesale:
+     * the imported userspace's accounts are the newer intent — the same reasoning the parked
+     * workspace is decided by — so the account this device created goes with the userspace it was
+     * an account of, and the archive's own guest is what the registry holds afterwards.
+     */
+    @Test
+    fun `an import replaces the registry with the imported rootfs's own accounts`() =
+        runTest {
+            val harness = Harness()
+            harness.manager.install()
+            // The registry the import must replace: an account this device created, which the
+            // archive knows nothing about.
+            harness.manager.createAccounts(listOf(LinuxAccountRequest("alice", "password1", sudo = true)))
+            assertThat(AccountRegistry(harness.storage.accountsFile).list().map { it.username })
+                .containsExactly("alice")
+
+            // An archive of another device's userspace: its own guest, carol, in all three files.
+            val tree = unpackedFixture()
+            File(tree, "etc/passwd").appendText("carol:x:1000:1000:Linux Account:/home/carol:/bin/bash\n")
+            File(tree, "etc/group").appendText("carol:x:1000:\nsudo:x:27:carol\n")
+            File(tree, "etc/shadow").appendText("carol:\$6\$SaltFace12345678\$carolhash:19850:0:99999:7:::\n")
+            val bytes = exported(tree)
+
+            harness.transfer.importFrom(ByteArrayInputStream(bytes), expandedBytes(bytes))
+
+            assertThat(harness.manager.state.value).isEqualTo(LinuxUserspaceState.Stopped)
+            val registry = AccountRegistry(harness.storage.accountsFile)
+            // Replaced, not merged: alice is gone with the userspace she was an account of, and
+            // carol — the imported userspace's own guest, elevated by the sudo group's line — is
+            // the registry now, with the uid, hash and day the archive carried.
+            assertThat(registry.list().map { it.username }).containsExactly("carol")
+            val carol = registry.get("carol")
+            assertThat(carol?.uid).isEqualTo(1000)
+            assertThat(carol?.sudo).isTrue()
+            assertThat(carol?.passwordHash).isEqualTo("\$6\$SaltFace12345678\$carolhash")
+            assertThat(carol?.passwordSetDays).isEqualTo(19850)
+            // And the imported guest is still in the rootfs the handoff left behind: the registry
+            // and the rootfs agree, because neither the swap nor the handoff touched them.
+            assertThat(File(harness.rootfs, "etc/passwd").readText())
+                .contains("carol:x:1000:1000:Linux Account:/home/carol:/bin/bash")
         }
 
     @Test

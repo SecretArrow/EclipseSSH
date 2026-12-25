@@ -80,6 +80,16 @@ class RuntimeStorageManager(
     val stateFile: File get() = File(stateDir, "state.properties")
 
     /**
+     * The guest account registry ([AccountRegistry]): the source of truth for the accounts that
+     * live *inside* the rootfs, kept *outside* it so a repair that overwrites `/etc/passwd`,
+     * `/etc/group` and `/etc/shadow` with the archive's copies does not take the user's accounts
+     * with it — the registry re-projects them on the next start. Beside [stateFile] and for the
+     * same reason: it is a fact about the userspace, not a file in it, and an uninstall (which
+     * deletes the root) should take both.
+     */
+    val accountsFile: File get() = File(rootDir, "accounts.properties")
+
+    /**
      * Where a keep-workspace uninstall parks its snapshot. Deliberately *outside* [rootDir]: the
      * uninstall deletes the root, and it must not destroy the thing it was keeping.
      */

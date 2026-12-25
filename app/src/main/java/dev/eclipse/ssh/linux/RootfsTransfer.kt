@@ -151,7 +151,11 @@ class RootfsTransfer(
      *  3. the staging tree is checked for actually being a userspace this device can run;
      *  4. only then is the installed rootfs renamed aside and the staging tree renamed into its
      *     place — the installer's own park-and-rename ordering, mirrored here because a
-     *     delete-then-rename would have a window with no rootfs at all in it;
+     *     delete-then-rename would have a window with no rootfs at all in it — and the account
+     *     registry is re-derived from the imported tree's own `/etc/passwd`, `/etc/group` and
+     *     `/etc/shadow` and replaced wholesale: the imported userspace's accounts are the newer
+     *     intent, and the registry that described the replaced userspace must not re-project them
+     *     into the new one (see [AccountRegistry.rederive]);
      *  5. the setup pipeline runs over the result.
      *
      * Every failure before step 4 leaves the installed userspace byte-for-byte as it was, and step 4
@@ -222,6 +226,18 @@ class RootfsTransfer(
                 val discardedBackup = storage.workspaceBackupFile.delete()
                 swapIntoPlace()
                 importSwapped = true
+                // The imported userspace's accounts are the newer intent — the same reasoning the
+                // parked workspace above is decided by, and the reason [AccountRegistry.rederive]
+                // exists as the mirror of the projection: the archive's /etc/passwd, /etc/group and
+                // /etc/shadow carry accounts this device never knew about, and the registry that
+                // described the *replaced* userspace must not re-project them into the new one on
+                // the next start. Re-derive from the imported tree and replace wholesale; a merge
+                // would keep accounts the user's import deliberately did not carry. A failure here
+                // lands in the catch below and reads as a failed import — honest, because past the
+                // swap the only thing left to do is finish, and a registry that was not replaced is
+                // not finished.
+                val importedRegistry = AccountRegistry(storage.accountsFile)
+                importedRegistry.replaceAll(importedRegistry.rederive(storage.rootfsDir))
                 diagnostics.record(
                     UserspaceDiagnosticCategory.ROOTFS,
                     "rootfs imported",

@@ -6,6 +6,7 @@ import android.os.Build
 import android.os.Process
 import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
+import dev.eclipse.ssh.linux.AccountRegistry
 import dev.eclipse.ssh.linux.AlpineDistributionManager
 import dev.eclipse.ssh.linux.AndroidGroupNames
 import dev.eclipse.ssh.linux.DebianDistributionManager
@@ -223,6 +224,11 @@ class LinuxUserspaceGraphProvider
             // /etc/resolv.conf, so a network change between install and repair lands in the file
             // instead of pinning the DNS of the moment the graph was built.
             val dnsServers = { liveDnsServers(context) }
+            // The guest account registry, from the storage this graph already shares: the install's
+            // CREATE_ACCOUNTS step registers into it, and the userspace manager derives one from
+            // the same file for the mutations and re-projections that follow — one registry file,
+            // however many objects hold it.
+            val accountRegistry = AccountRegistry(storage.accountsFile)
             val distribution: DistributionManager =
                 when (distro.family) {
                     DistroFamily.UBUNTU ->
@@ -239,6 +245,7 @@ class LinuxUserspaceGraphProvider
                             // both take the one `diagnostics` object.
                             installer = installer,
                             diagnostics = diagnostics,
+                            accountRegistry = accountRegistry,
                         )
                     DistroFamily.DEBIAN ->
                         DebianDistributionManager(
@@ -250,6 +257,7 @@ class LinuxUserspaceGraphProvider
                             dnsServers = dnsServers,
                             installer = installer,
                             diagnostics = diagnostics,
+                            accountRegistry = accountRegistry,
                         )
                     DistroFamily.ALPINE ->
                         AlpineDistributionManager(
@@ -261,6 +269,7 @@ class LinuxUserspaceGraphProvider
                             dnsServers = dnsServers,
                             installer = installer,
                             diagnostics = diagnostics,
+                            accountRegistry = accountRegistry,
                         )
                 }
             val processes = LinuxProcessManager()

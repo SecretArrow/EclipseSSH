@@ -160,10 +160,10 @@ The shared shell is `ui/settings/SettingsScaffold.kt` and the rows every screen 
 `ui/settings/SettingsComponents.kt`. The six screens that are just a list of choices — keep-alive,
 clipboard auto-clear, reconnect delay, auto-lock, terminal width and terminal height — are six
 Activities inside
-`ui/settings/SettingsDestinations.kt`, next to the base classes all of them extend. The eleven
-remaining screens have a file each beside it: the ten heavier ones (key generation, PIN lock, known
-hosts, saved credentials, shortcut bar, font size, backup export, profiles export, diagnostics,
-Ubuntu) and the host form. About keeps its own home in `ui/about/`.
+`ui/settings/SettingsDestinations.kt`, next to the base classes all of them extend. The twelve
+remaining screens have a file each beside it: the eleven heavier ones (key generation, PIN lock,
+known hosts, saved credentials, shortcut bar, font size, backup export, profiles export,
+diagnostics, guest accounts, Ubuntu) and the host form. About keeps its own home in `ui/about/`.
 
 **Terminal width and height are both floors**, and each is bought differently. Width: the app-wide
 value and a host's own combine into the wider of the two, the pty is told at least that many columns,
@@ -227,7 +227,7 @@ is 28).
 
 ## Tests
 
-The suite is 1,813 JVM/Robolectric test methods in 175 test files and contacts nothing off the
+The suite is 1,879 JVM/Robolectric test methods in 181 test files and contacts nothing off the
 machine: the SSH and SFTP integration tests start a real Apache MINA SSHD server on a loopback port
 inside the test JVM, and a second class dials a real OpenSSH `sshd` that the `test` job starts on
 loopback first (`tools/local-sshd.sh`, because interop bugs live in the gap an in-JVM server cannot

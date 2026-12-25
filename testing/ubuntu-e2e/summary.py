@@ -26,6 +26,7 @@ PHASE_LABELS = {
     "install": "Ubuntu install (UI flow)",
     "install-log": "Install log (app trace, on device)",
     "verify": "Ubuntu usable (shell, apt, DNS, HTTP)",
+    "accounts": "Guest accounts (registry, rootfs, management window)",
     "terminal-ui": "Terminal through the app",
     "persistence-restart": "Persistence after app restart",
     "interrupt-process": "Process-kill recovery",

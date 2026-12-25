@@ -93,8 +93,28 @@ open class UbuntuDistributionManager(
      * a single instance to both; the default is for the tests that build one of the two alone.
      */
     override val diagnostics: UserspaceDiagnostics = UserspaceDiagnostics(),
+    /**
+     * The guest account registry the install's [SetupStep.CREATE_ACCOUNTS] step registers into —
+     * [RuntimeStorageManager.accountsFile], which the graph owns the path of and passes. Nullable
+     * and null by default for the same reason [installer] is: a test that builds this class alone
+     * still constructs. A request that arrives without one is a wiring mistake the step refuses by
+     * name rather than a step that silently creates nothing — see [createGuestAccounts].
+     */
+    private val accountRegistry: AccountRegistry? = null,
 ) : DistributionManager {
     private val rootfs: File get() = runtime.rootfsDir
+
+    /**
+     * The family's elevation facts, for the account projection and for [LinuxUserspaceManager],
+     * which re-projects the registry without knowing the family. `sudo` at gid 27 is what both
+     * Ubuntu and Debian ship and what their sudoers' `%sudo` rule acts on; the guest shell is
+     * `/bin/bash`, the shell the family's own account is registered with.
+     */
+    override val sudoGroup: String get() = "sudo"
+
+    override val sudoGroupGid: Int get() = 27
+
+    override val guestShell: String get() = "/bin/bash"
 
     /**
      * The apt archive base this manager writes into `sources.list` and tries first on the ladder.
@@ -182,12 +202,18 @@ open class UbuntuDistributionManager(
      *   selection adds one step after the base packages, which may reach apt, npm's registry and a
      *   tool's own installer in turn, and a failure inside it is a warning: the base system installed,
      *   and the extras are on top of a userspace that is already whole.
+     * @param accounts the guest accounts the user asked the install to create. Empty — which is
+     *   every call but the install's own, and the default — means the accounts step does not run
+     *   at all, and a failure inside it is *not* a warning: the accounts are what the user asked
+     *   for by name, so a batch that cannot be created fails the install rather than reporting
+     *   success without them. See [SetupStep.CREATE_ACCOUNTS].
      * @return the warnings collected along the way (empty on a fully clean install)
      */
     override suspend fun setup(
         onStep: suspend (SetupStep) -> Unit,
         onProgress: (String) -> Unit,
         extras: List<OptionalPackage>,
+        accounts: List<LinuxAccountRequest>,
     ): SetupReport {
         val warnings = mutableListOf<String>()
         requireOnline("starting setup")
@@ -237,7 +263,20 @@ open class UbuntuDistributionManager(
         onStep(SetupStep.INSTALL_BASE_PACKAGES)
         installBasePackages(onProgress, warnings)
         configureSudo(warnings)
-        // The other half of the same subject, and directly after it: sudo decides the PATH of the
+        // The one step that may not run, and for the reason the extras step below is given: an
+        // empty selection emits no step at all, so a user who asked for no accounts watches the
+        // same pipeline — and reads the same percentages — as before the accounts existed. Placed
+        // after the sudo configuration because the elevation group is the question an account's
+        // sudo flag is answered by, and it is settled by then; and before the PATH files because
+        // an account's first login should already find the programs the guest's own tools need.
+        // Unlike the extras step, a failure inside this one is not a warning: the accounts are
+        // what the user asked for by name, and an install that reported success without them
+        // would be the "it installed" / "it works" conflation this pipeline exists to refuse.
+        if (accounts.isNotEmpty()) {
+            onStep(SetupStep.CREATE_ACCOUNTS)
+            createGuestAccounts(accounts)
+        }
+        // The other half of the same subject, and after it: sudo decides the PATH of the
         // commands it elevates, and the four files below decide it for every other way into the
         // guest. Both are soft for the same reason — a userspace with a short PATH is one where
         // `apt` and `dpkg` complain about the sbin directories, not one that failed to install.
@@ -447,50 +486,10 @@ open class UbuntuDistributionManager(
         return true
     }
 
-    /** Replaces any existing line starting with [prefix] with [line], preserving every other line. */
-    private fun rewriteKeepingOthers(
-        file: File,
-        prefix: String,
-        line: String,
-    ) {
-        check(file.isFile) { "the rootfs has no ${file.path}" }
-        val kept = file.readLines().filterNot { it.startsWith(prefix) }
-        writeAtomically(file, (kept + line).joinToString("\n", postfix = "\n"))
-    }
-
-    /**
-     * Replaces [file]'s content in one step: the new bytes land in a sibling temporary file, which
-     * is renamed onto the target. A rename within one directory is atomic on Linux, so whatever
-     * reads these files next — the shell a repair spawns, apt mid-run, or the app itself after a
-     * crash killed setup mid-write — sees either the old complete file or the new complete one,
-     * never a truncated `/etc/passwd`. A torn account file is not a repairable state: registerUser
-     * is idempotent only while the file parses.
-     *
-     * The rename also replaces a symlink *as a link* rather than writing through it, which is how
-     * [configureDns] swaps Ubuntu Base's `resolv.conf -> /run/systemd/resolve` stub for a real
-     * file without a delete-then-write window in which no resolv.conf exists at all.
-     *
-     * A crash between the write and the rename strands one `.name.new-<nanos>` file instead —
-     * inert, unparseable by nothing, and swept by nothing because nothing reads that name.
-     */
-    private fun writeAtomically(
-        file: File,
-        content: String,
-    ) {
-        val parent = file.parentFile
-        check(parent != null && parent.isDirectory) { "the rootfs has no ${parent?.path ?: file.path}" }
-        val temp = File(parent, ".${file.name}.new-${System.nanoTime()}")
-        try {
-            temp.writeText(content)
-            if (!temp.renameTo(file)) {
-                throw IOException("could not replace ${file.path}: the rename in ${parent.path} failed")
-            }
-        } finally {
-            // After a successful rename the temp is the target now; this only cleans up when the
-            // rename never happened, so a failed write leaves no debris behind.
-            temp.delete()
-        }
-    }
+    // The atomic-write pair ([rewriteKeepingOthers] and [writeAtomically]) lives at the top of
+    // AccountFiles.kt, shared: the guest-account projection needs the same guarantee the two
+    // private copies here used to give, and one definition is the one that cannot drift from the
+    // other. The reasoning that was on the private copies travelled with them.
 
     /**
      * The two directories setup promises exist before the first shell opens: the user's workspace,
@@ -1665,6 +1664,34 @@ open class UbuntuDistributionManager(
     }
 
     private fun basePackagesCommand(): String = "apt-get install -y --no-install-recommends ${BASE_PACKAGES.joinToString(" ")}"
+
+    /**
+     * Validates, hashes, registers and projects the guest accounts [requests] names — the install
+     * pipeline's half of the account surface, sharing [prepareAccounts] and [AccountFiles.project]
+     * with the post-install management API so the two cannot drift into creating accounts
+     * differently. The registry is a constructor parameter rather than something this class
+     * derives, because the path is [RuntimeStorageManager]'s to own and the graph is what passes
+     * it; a request that arrives without one is refused by name — a wiring mistake has to be loud,
+     * and a step that silently created nothing would be the "it installed" / "it works"
+     * conflation this pipeline exists to refuse.
+     *
+     * The projection is the registry's whole list, not just this batch: the elevation group's
+     * member list is reconciled against every account there is, so accounts an earlier run
+     * created keep their memberships when this batch is projected beside them.
+     */
+    private fun createGuestAccounts(requests: List<LinuxAccountRequest>) {
+        val registry =
+            checkNotNull(accountRegistry) {
+                "guest accounts were requested but this manager was built without an account registry"
+            }
+        val created = prepareAccounts(rootfs, registry, requests)
+        AccountFiles.project(rootfs, registry.list(), sudoGroup, sudoGroupGid, guestShell)
+        diagnostics.record(
+            UserspaceDiagnosticCategory.ROOTFS,
+            "guest accounts created",
+            detail = "${created.size} account(s): ${created.joinToString(", ") { it.username }}",
+        )
+    }
 
     /**
      * Gives `ubuntu` passwordless sudo. Nothing needs it to become root — a session already is —
@@ -2956,11 +2983,12 @@ internal fun sourcesListContent(
 /**
  * The named steps of [UbuntuDistributionManager.setup], in order, for the install screen.
  *
- * [INSTALL_EXTRA_PACKAGES] is the one step a run may not traverse at all: it exists only for the
- * packages the user ticked on the install dialog, so a plain install emits it never — see
- * [UbuntuDistributionManager.setup]'s `extras`. It is declared here, between the base packages and
- * the verification, because that is where it runs when it does run, and a step's position in this
- * enum is what [LinuxInstallProgress] reads to place it on the bar.
+ * [CREATE_ACCOUNTS] and [INSTALL_EXTRA_PACKAGES] are the two steps a run may not traverse at all:
+ * each exists only for what the user asked for on the install dialog — the guest accounts, and the
+ * optional packages — so a plain install emits them never, for the same reason (see
+ * [UbuntuDistributionManager.setup]'s `accounts` and `extras`). They are declared here, between
+ * the base packages and the verification, in the order each runs when it does run, and a step's
+ * position in this enum is what [LinuxInstallProgress] reads to place it on the bar.
  */
 enum class SetupStep {
     REGISTER_USER,
@@ -2969,6 +2997,7 @@ enum class SetupStep {
     CONFIGURE_APT,
     UPDATE_PACKAGES,
     INSTALL_BASE_PACKAGES,
+    CREATE_ACCOUNTS,
     INSTALL_EXTRA_PACKAGES,
     VERIFY,
 }

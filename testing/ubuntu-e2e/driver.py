@@ -19,7 +19,8 @@ Design contract (the pipeline's whole point):
 
 Phases (mode selects which):
 
-  SMOKE     preflight, install, verify (write), terminal-UI
+  SMOKE     preflight, install (with the dialog's guest accounts filled in),
+            verify (write), accounts window, terminal-UI
   STANDARD  SMOKE + install-time lifecycle exercises (background, rotation,
             screen off) + persistence across app restart (force-stop + read)
   FULL      STANDARD + storage-failure gate + process-kill mid-install
@@ -95,6 +96,60 @@ BUTTON_REPAIR = "Repair"
 # pair rather than on "View" alone.
 LABEL_INSTALL_LOG = "Install log"
 BUTTON_VIEW = "View"
+
+# The install dialog's "Accounts (optional)" section, the shared account form it
+# reveals (GuestAccountForm.kt, the one form both account surfaces compose), and
+# the management window that lists what was created. The section's reveal button
+# carries the form's submit label as its TEXT ("Add account") and its own name as
+# its content-desc ("Add an account"), while the form's submit button carries
+# "Add" as its text and the section's name as its content-desc - so the two are
+# told apart by content-desc alone, never by text: a text match for "Add account"
+# finds the reveal even after the form has replaced it, the same shape of trap
+# the loose "Install" match was (run 35061538315). The field labels are the
+# form's own, and the sudo row is the toggleable row's label.
+LABEL_ACCOUNTS_SECTION = "Accounts (optional)"
+BUTTON_SHOW_ACCOUNT_FORM = "Add an account"  # the reveal's content-desc
+BUTTON_ADD_ACCOUNT = "Add account"           # the form submit's content-desc
+LABEL_FIELD_USERNAME = "Username"
+LABEL_FIELD_PASSWORD = "Password"
+LABEL_FIELD_CONFIRM = "Confirm password"
+LABEL_SUDO_TOGGLE = "sudo access"
+# The userspace window's "Guest accounts" row - its title and its Open button's
+# content-desc are the same string, the shape the Settings list's Open buttons
+# carry - and the management window's own section header, which SettingsSection
+# uppercases, is the one string only that window draws.
+ACCOUNTS_ROW_TITLE = "Guest accounts"
+ACCOUNTS_WINDOW_HEADER = "GUEST ACCOUNTS"
+
+# The guest accounts this run's install asks the dialog for, and the management
+# screen and the rootfs are then checked against: (username, password, sudo).
+# The usernames clear the form's pattern (a lowercase letter or _ first, then
+# lowercase letters, digits, _ or -) and avoid the reserved set (root, ubuntu,
+# debian, alpine); the passwords clear the eight-character floor. One elevated
+# and one plain, so a single install exercises both the elevation group's member
+# line and the plain private group.
+GUEST_ACCOUNTS = (
+    ("e2eguest", "e2e-sudo-pass1", True),
+    ("e2eplain", "e2e-plain-pass2", False),
+)
+
+
+def account_spec(accounts=GUEST_ACCOUNTS):
+    """The accounts as the verification instrumentation's `-e e2eAccounts`
+    argument: comma-separated `username:password:elevation` records, the shape
+    UbuntuE2eVerificationTest reads back. No spaces: the value rides an `am`
+    command line unquoted."""
+    return ",".join(
+        "%s:%s:%s" % (username, password, "sudo" if sudo else "plain")
+        for username, password, sudo in accounts
+    )
+
+
+# The instrumentation argument every verification run that asserts the accounts
+# carries: the write phase proves the install's output, the read phase proves it
+# survives the restart, and both read the same expectation the dialog was driven
+# with.
+VERIFY_ACCOUNTS_ARGS = "-e e2eAccounts %s" % account_spec()
 
 # The bottom bar's tabs (MainActivity's NavigationBarItem) and the soft keyboard
 # that can be drawn over them. A tab tap is the one navigation the driver cannot
@@ -218,6 +273,17 @@ def _contains(outer, inner):
             and outer[2] >= inner[2] and outer[3] >= inner[3])
 
 
+def _is_editable(el):
+    """Whether a dump node is a text field: the class says so, or the dump's own
+    `editable` attribute does (a dumper that omits the class)."""
+    return ("EditText" in el.attrs.get("class", "")
+            or el.attrs.get("editable") == "true")
+
+
+def _center_y(rect):
+    return (rect[1] + rect[3]) // 2
+
+
 class PhaseResult:
     def __init__(self, name):
         self.name = name
@@ -313,6 +379,257 @@ class E2eDriver:
         if line.startswith(LABEL_INSTALLING):
             return line[:200]
         return None
+
+    # ------------------------------------------------------------ guest accounts
+
+    def _by_content_desc(self, elements, needle):
+        """The node whose content-desc IS `needle` - matched on the description
+        alone, never on the text: the accounts form's two buttons carry each
+        other's labels as their text (see BUTTON_SHOW_ACCOUNT_FORM), so a text
+        match is the wrong node by construction."""
+        for el in elements:
+            if el.attrs.get("content-desc") == needle:
+                return el
+        return None
+
+    def account_field(self, elements, label):
+        """The text field carrying `label`, or None.
+
+        Material merges a text field's label into the field's own semantics, so
+        the dump carries the label two ways depending on the field's state: an
+        empty field's own node reads as the label (the value it displays is the
+        label), and a dump that keeps the label apart has it as a node of its
+        own over the editable. Both shapes are read - the field's own first,
+        because a field this call is about is always empty - and the separate-
+        label shape falls back to the editable nearest the label, which is what
+        the field the label owns is and no other: the one above it has scrolled
+        past, the one below it belongs to the next label."""
+        for el in elements:
+            if _is_editable(el) and el.attrs.get("text") == label:
+                return el
+        for el in elements:
+            if _is_editable(el) and el.attrs.get("content-desc") == label:
+                return el
+        label_node = None
+        for el in elements:
+            if el.attrs.get("text") == label:
+                label_node = el
+                break
+        if label_node is None or not label_node.rect:
+            return None
+        best = None
+        best_distance = None
+        for el in elements:
+            if not _is_editable(el) or not el.rect:
+                continue
+            distance = abs(_center_y(el.rect) - _center_y(label_node.rect))
+            if best_distance is None or distance < best_distance:
+                best, best_distance = el, distance
+        return best
+
+    def account_badge(self, elements, username):
+        """The elevation badge the row for `username` carries - "sudo" or
+        "plain", read as the text that follows the name in dump order: both
+        surfaces that list an account (the install dialog's pending row and the
+        management screen's row) draw the badge immediately after the name, and
+        the switch's own description ("sudo access for <name>") never stands in
+        that slot. None when the name is not on screen or no badge follows it."""
+        seen = [attr for el in elements
+                for attr in (el.attrs.get("text", ""), el.attrs.get("content-desc", ""))
+                if attr]
+        try:
+            index = seen.index(username)
+        except ValueError:
+            return None
+        for text in seen[index + 1:index + 3]:
+            if text in ("sudo", "plain"):
+                return text
+        return None
+
+    def _accounts_open_button(self, elements):
+        """The "Guest accounts" row's Open button - the userspace window's way
+        into the management screen - or None. Matched on the row's own name as
+        its content-desc, the same shape the Settings list's Open buttons carry:
+        the row's title is not tappable, so taking it would be a tap the driver
+        could lose silently. The "Open"-labelled candidate wins when both are
+        present."""
+        candidates = [el for el in elements
+                      if el.attrs.get("content-desc") == ACCOUNTS_ROW_TITLE]
+        for el in candidates:
+            if el.attrs.get("text") == BUTTON_OPEN:
+                return el
+        return candidates[0] if candidates else None
+
+    def _scroll_until(self, finder, max_swipes=8):
+        """Swipe the window's list until `finder` matches a node; returns the
+        last dump and the match, either of which may be None when the cap is
+        spent. The accounts section of the install dialog sits below the
+        explainer paragraph and the preinstall picker, and the rows of the
+        userspace window below the fold are absent from a uiautomator dump the
+        same way the action row is - this is the walk that brings them up."""
+        for _ in range(max_swipes):
+            els = self.dump()
+            hit = finder(els)
+            if hit is not None:
+                return els, hit
+            self._scroll_swipe(els)
+            time.sleep(1.2)
+        els = self.dump()
+        return els, finder(els)
+
+    def _add_guest_account(self, username, password, sudo):
+        """One account through the install dialog's form, the way a user drives
+        it: reveal the form, fill it, toggle elevation, add - and read the
+        pending row the tap answers with, because the row's badge is the proof
+        the form's state went with it. A toggle that did not take reads here as
+        the wrong badge, loudly, before the install is started."""
+        # The section, and the form behind its reveal button, sit below the
+        # dialog body's fold: the explainer paragraph and the preinstall picker
+        # are above them, and a uiautomator dump holds on-screen nodes only.
+        self.dismiss_ime()
+        els, reveal = self._scroll_until(
+            lambda dump: self._by_content_desc(dump, BUTTON_SHOW_ACCOUNT_FORM))
+        if reveal is None:
+            raise RuntimeError(
+                "the accounts section's '%s' button was not found in the install"
+                " dialog" % BUTTON_SHOW_ACCOUNT_FORM)
+        if not self.tap(reveal):
+            raise RuntimeError("the accounts section's '%s' button could not be"
+                               " tapped" % BUTTON_SHOW_ACCOUNT_FORM)
+        time.sleep(1.5)
+        self._fill_form_field(LABEL_FIELD_USERNAME, username)
+        self._fill_form_field(LABEL_FIELD_PASSWORD, password)
+        self._fill_form_field(LABEL_FIELD_CONFIRM, password)
+        if sudo:
+            self._tap_sudo_toggle()
+        # The confirm field left the keyboard up, and the sudo toggle is the only
+        # thing that put it away on the elevated path - so put it away here too,
+        # for the plain account's sake, before the walk that finds the submit
+        # button (a dump taken under a raised IME is not the dialog's; see
+        # open_settings). Idempotent: a keyboard already down costs nothing.
+        self.dismiss_ime()
+        els, add = self._scroll_until(
+            lambda dump: self._by_content_desc(dump, BUTTON_ADD_ACCOUNT))
+        if add is None:
+            raise RuntimeError("the accounts form's '%s' button was not found"
+                               % BUTTON_ADD_ACCOUNT)
+        if not self.tap(add):
+            raise RuntimeError("the accounts form's '%s' button could not be"
+                               " tapped" % BUTTON_ADD_ACCOUNT)
+        time.sleep(1.5)
+        self.dismiss_ime()
+        els = self.dump()
+        if not self.find(els, username, exact=True):
+            raise RuntimeError("the added account '%s' did not appear as a"
+                               " pending row" % username)
+        badge = self.account_badge(els, username)
+        wanted = "sudo" if sudo else "plain"
+        if badge != wanted:
+            raise RuntimeError("the pending row for '%s' carries the badge %r,"
+                               " expected %r" % (username, badge, wanted))
+        self.log("accounts section: added '%s' (%s)" % (username, wanted))
+
+    def _fill_form_field(self, label, value):
+        """Type `value` into the form field labelled `label`. The keyboard is
+        put away before every read - a raised IME is drawn over the dialog and
+        a dump taken under it is not the dialog's (see open_settings) - and the
+        field is walked for across a bounded number of swipes, because the form
+        grows past the dialog body's fold as it is revealed."""
+        self.dismiss_ime()
+        field = None
+        for _ in range(6):
+            els = self.dump()
+            field = self.account_field(els, label)
+            if field:
+                break
+            self._scroll_swipe(els)
+            time.sleep(1.0)
+        if field is None:
+            raise RuntimeError("the accounts form's '%s' field was not found"
+                               % label)
+        if not self.tap(field):
+            raise RuntimeError("the accounts form's '%s' field could not be"
+                               " tapped" % label)
+        time.sleep(0.5)
+        if not self.adb.input_text(value):
+            raise RuntimeError("the accounts form's '%s' field could not be"
+                               " typed into" % label)
+
+    def _tap_sudo_toggle(self):
+        """Flip the form's elevation switch on. The row is the toggle target -
+        `toggleable` puts the label, the explanation and the switch in one
+        accessible node - so tapping the label's own node is tapping the row."""
+        self.dismiss_ime()
+        toggle = None
+        for _ in range(6):
+            els = self.dump()
+            toggle = self.find(els, LABEL_SUDO_TOGGLE)
+            if toggle:
+                break
+            self._scroll_swipe(els)
+            time.sleep(1.0)
+        if toggle is None:
+            raise RuntimeError("the accounts form's '%s' row was not found"
+                               % LABEL_SUDO_TOGGLE)
+        if not self.tap(toggle):
+            raise RuntimeError("the accounts form's '%s' row could not be tapped"
+                               % LABEL_SUDO_TOGGLE)
+        time.sleep(0.5)
+
+    def verify_guest_accounts(self):
+        """The management screen as a user would open it, after the install
+        that created the accounts: the "Guest accounts" row of the userspace
+        window, its Open button, and the window's own list - the registry read
+        back through the screen, which is the same read
+        LinuxUserspaceManager.listAccounts is built on.
+
+        The file-level truth - the registry file, the rootfs's /etc lines, the
+        $6$ hashes, the homes, and `su` reaching a guest - is the verification
+        instrumentation's, and it rides the verify phase's write run through the
+        same `-e e2eAccounts` expectation this phase's accounts were driven
+        with: it runs in the app's own process, which is the only one that can
+        see filesDir without root. What this phase adds is the screen: that the
+        row is offered, that the window opens, and that the accounts the install
+        created are listed with the elevation each was asked for."""
+        self.launch()
+        self.open_settings()
+        self.require_linux_section()
+        self.open_ubuntu_window()
+        els, button = self._scroll_until(self._accounts_open_button)
+        if button is None:
+            raise RuntimeError(
+                "the '%s' row's Open button was not found in the userspace"
+                " window - the row is offered only on an installed userspace"
+                % ACCOUNTS_ROW_TITLE)
+        if not self.tap(button):
+            raise RuntimeError("the '%s' row's Open button could not be tapped"
+                               % ACCOUNTS_ROW_TITLE)
+        if not self.wait_visible((ACCOUNTS_WINDOW_HEADER,), 30, poll=2):
+            raise RuntimeError(
+                "the Guest accounts window did not open: no '%s' on screen"
+                % ACCOUNTS_WINDOW_HEADER)
+        time.sleep(1)
+        els = self.dump()
+        for username, _password, sudo in GUEST_ACCOUNTS:
+            if not self.find(els, username, exact=True):
+                raise RuntimeError("the Guest accounts window does not list"
+                                   " '%s'" % username)
+            badge = self.account_badge(els, username)
+            wanted = "sudo" if sudo else "plain"
+            if badge != wanted:
+                raise RuntimeError("the row for '%s' carries the badge %r,"
+                                   " expected %r" % (username, badge, wanted))
+            home = "/home/%s" % username
+            if not self.find(els, home):
+                raise RuntimeError("the row for '%s' does not show its home"
+                                   " (%s)" % (username, home))
+        shot = self.screenshot("accounts-window")
+        if shot:
+            self.results[-1].evidence.append(shot)
+        self.log("the Guest accounts window lists the %d account(s) the install"
+                 " created" % len(GUEST_ACCOUNTS))
+        self.adb.back()
+        time.sleep(1)
 
     def tap(self, element):
         x, y = element.center
@@ -1087,11 +1404,18 @@ class E2eDriver:
             time.sleep(1.2)
         return self.find(self.dump(), button, exact=True) is not None
 
-    def start_install_via_ui(self):
+    def start_install_via_ui(self, with_accounts=False):
         """Settings -> the Ubuntu on this device window -> Install -> the
         confirmation dialog's Install. Returns once the Installing state is on
         screen, with the window left open on it: this is the screen a user watches
-        an install on, and it is where the step lines and the progress bar are."""
+        an install on, and it is where the step lines and the progress bar are.
+
+        `with_accounts` fills the dialog's "Accounts (optional)" section first -
+        the main install runs with it, so the userspace this pipeline proves is
+        the one that carries the accounts; the FULL mode's failure injections
+        leave it off on purpose, because those phases test the recovery mechanics
+        and their retries are re-runs of an install this run has already proven
+        with accounts once."""
         self.open_settings()
         self.require_linux_section()
         if not self.find(self.dump(), LABEL_INSTALL_ROW, LABEL_NEEDS_REPAIR, LABEL_INSTALLED):
@@ -1106,9 +1430,19 @@ class E2eDriver:
         # row's button is still in the hierarchy behind the dialog.
         if not self.find(self.dump(), "root filesystem", LABEL_NEEDS_REPAIR):
             raise RuntimeError("the install confirmation dialog did not appear")
+        if with_accounts:
+            self._fill_accounts_section()
         if not self.tap_last(self.dump(), BUTTON_INSTALL, exact=True):
             raise RuntimeError("the confirmation dialog's Install button was not found")
         time.sleep(2)
+
+    def _fill_accounts_section(self):
+        """The install dialog's "Accounts (optional)" section, driven the way a
+        user drives it - once per account this run is contracted to create - so
+        the accounts travel with the install exactly as the user's taps would
+        have sent them."""
+        for username, password, sudo in GUEST_ACCOUNTS:
+            self._add_guest_account(username, password, sudo)
 
     def wait_install_done(self, timeout_min, on_progress=None):
         """Polls whichever screen is showing until the install finishes. Returns
@@ -1163,7 +1497,7 @@ class E2eDriver:
         # install's, which is what makes the log a usable second opinion on
         # whether it is still running (see _install_log_verdict).
         self._install_log_mark = self._device_time()
-        self.start_install_via_ui()
+        self.start_install_via_ui(with_accounts=True)
         if not self.wait_visible((LABEL_INSTALLING,), 120, poll=5):
             raise RuntimeError("INSTALL stage: the Installing state never appeared")
         self.log("installing started")
@@ -1627,13 +1961,16 @@ class E2eDriver:
 
     # ------------------------------------------------------------ instrumentation
 
-    def run_verification(self, phase_name):
+    def run_verification(self, phase_name, extra_args=None):
         """Runs UbuntuE2eVerificationTest with the E2E args. Everything the
         pipeline calls 'deep verification' is asserted inside the app process,
-        against the real installed userspace."""
-        cmd = ("am instrument -w -e ubuntuE2e true -e e2ePhase %s -e class %s "
+        against the real installed userspace. `extra_args` carries the phases'
+        own expectations - the guest accounts the install was driven with ride
+        every run that asserts them, through `-e e2eAccounts`."""
+        cmd = ("am instrument -w -e ubuntuE2e true -e e2ePhase %s%s -e class %s "
                "%s/androidx.test.runner.AndroidJUnitRunner"
-               % (phase_name, VERIFICATION_CLASS, self.test_package))
+               % (phase_name, (" " + extra_args) if extra_args else "",
+                  VERIFICATION_CLASS, self.test_package))
         self.log("instrumenting (%s phase)" % phase_name)
         rc, out = self.adb.shell(cmd, timeout=1800)
         stdout_path = os.path.join(self.out, "instrument-%s.txt" % phase_name)
@@ -1691,7 +2028,7 @@ class E2eDriver:
                 "PERSISTENCE stage: after force-stop + relaunch the Local Ubuntu "
                 "card did not come back - the userspace did not survive the restart")
         self.log("the Local Ubuntu card is back after the restart")
-        self.run_verification("read")
+        self.run_verification("read", extra_args=VERIFY_ACCOUNTS_ARGS)
 
     # ------------------------------------------------------------ FULL-mode failure injections
 
@@ -1979,7 +2316,10 @@ class E2eDriver:
             self.exercise_install_log()
 
         with self.phase("verify", requires=("install",)):
-            self.run_verification("write")
+            self.run_verification("write", extra_args=VERIFY_ACCOUNTS_ARGS)
+
+        with self.phase("accounts", requires=("install",)):
+            self.verify_guest_accounts()
 
         with self.phase("terminal-ui", requires=("install",)):
             self.terminal_via_ui()

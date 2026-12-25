@@ -17,14 +17,15 @@ client — running on the phone itself, inside the app's sandbox, with no VM, no
    - [Preinstalling apps](#preinstalling-apps)
    - [The percentage](#the-percentage)
 4. [The runtime model](#the-runtime-model)
-5. [ABI support](#abi-support)
-6. [The filesystem contract](#the-filesystem-contract)
+5. [Guest accounts](#guest-accounts)
+6. [ABI support](#abi-support)
+7. [The filesystem contract](#the-filesystem-contract)
    - [Browsing it from Files](#browsing-it-from-files)
-7. [Backing it up and restoring it](#backing-it-up-and-restoring-it)
-8. [Lifecycle](#lifecycle)
+8. [Backing it up and restoring it](#backing-it-up-and-restoring-it)
+9. [Lifecycle](#lifecycle)
    - [What Repair tries](#what-repair-tries)
-9. [Security](#security)
-10. [Troubleshooting](#troubleshooting)
+10. [Security](#security)
+11. [Troubleshooting](#troubleshooting)
 
 ## Architecture
 
@@ -305,6 +306,178 @@ points for them), and the environment is **replaced**, not extended: an Android 
 Ubuntu is a set of lies (`HOME` pointing into the outer filesDir, `PATH` full of Android tooling),
 and env vars cross the execve boundary untouched.
 
+## Guest accounts
+
+The userspace ships with one account the install registers for itself — `ubuntu`, the app's own
+Android uid, locked and entered by process identity — and with whatever the distribution's own
+accounts are. **Guest accounts** are the ones a person adds: identities inside the guest, each with
+a line in `/etc/passwd`, a private group, a line in `/etc/shadow` carrying its password hash, and a
+home seeded from `/etc/skel`. They are created at install — the dialog's **Accounts (optional)**
+section, beside the preinstall picker, under the same contract as [Preinstalling apps](#preinstalling-apps):
+nothing is added by default, and an empty list emits no `CREATE_ACCOUNTS` step and moves no
+percentage — or after it, from the **Guest accounts** management window.
+
+An account is what `su` and `sudo` act on inside the guest and what the guest's own tools read out
+of `/etc/passwd` and `/etc/group`. It is not a second login to the phone and it is not a security
+boundary; [what an account is, and what it is not](#what-an-account-is-and-what-it-is-not) says
+plainly which.
+
+### The password: SHA-512 crypt, pinned to the guest's own checker
+
+Each account's password is stored as a SHA-512 crypt hash (`$6$…`) — the one `pam_unix`, the module
+the guest's `su` and `sudo` verify against, recognises. `app/src/main/java/dev/eclipse/ssh/linux/PasswordHasher.kt`
+reproduces glibc's `crypt_r` rather than reaching for a library, and its own doc says why that is
+not a detail:
+
+> A wrong implementation here does not fail loudly at creation time; it fails silently the first
+> time the user runs `su` or `sudo` inside the rootfs and the password they just set is refused.
+> […] Android ships no crypt(3), so the only way the hash the app writes into `/etc/shadow` is the
+> hash the guest recognises is one this file computes the same way glibc does.
+
+So every vector in `PasswordHasherTest` is a value `openssl passwd -6` and glibc's `crypt_r` — the
+exact function pam_unix calls — produced, and the two agree byte for byte. The plaintext is hashed
+at creation and never stored: it lives only in the form's composition memory for the instant it is
+hashed, and what the registry keeps is the hash, the same `$6$…` string that goes into
+`/etc/shadow`.
+
+### The registry, outside the rootfs
+
+The accounts a person creates are kept in a registry **outside** the rootfs — `accounts.properties`,
+beside `state.properties`, under `filesDir/linux/`
+(`app/src/main/java/dev/eclipse/ssh/linux/AccountRegistry.kt`). The rootfs's `/etc/passwd`,
+`/etc/group` and `/etc/shadow` are a **projection** of that registry, not the other way round, and
+the inversion is the whole design:
+
+- The repair ladder's deepest rungs rewrite the base system from the pinned archive, and the
+  archive's `/etc/*` carries no trace of the accounts a person created — so accounts that lived only
+  in the rootfs would be lost to any deep repair, and a re-extract would lose them entirely. The
+  registry sits beside the rootfs, which no rung writes.
+- `LinuxUserspaceManager.start()` re-projects the registry on every start, so a rootfs whose `/etc`
+  files were overwritten by a repair rung, an import or a hand is corrected the first time its
+  terminal opens after that — recorded and not fatal, for the same reason the supplementary group
+  names above are.
+- The ladder re-applies the registry after every rung that writes archive members over the rootfs —
+  "restore missing files", "rewrite the base system" and "reinstall" — best-effort, a warning beside
+  the rung's own on failure.
+- An **import** runs the projection in reverse: `app/src/main/java/dev/eclipse/ssh/linux/RootfsTransfer.kt`
+  re-derives the registry from the imported tree's own `/etc/passwd`, `/etc/group` and
+  `/etc/shadow` and replaces what this device had wholesale, because the imported userspace's
+  accounts are the newer intent — the same reasoning the parked workspace is decided by. A merge
+  would keep accounts the user's import deliberately did not carry.
+
+The registry is the source of truth the projection is checked against, and the only place a password
+hash is ever kept. Uninstall takes it with the rest of the userspace: left behind, a stale registry
+would re-project the previous install's accounts into the next install's rootfs on its first start.
+
+### The projection: what an account writes
+
+`app/src/main/java/dev/eclipse/ssh/linux/AccountFiles.kt` writes the registry's accounts into a
+rootfs as a whole-document, compare-then-write projection — the desired content is built (every line
+that is not a guest account's, kept in order, plus every guest account's line), compared with what is
+on disk, and written only when they differ, so re-running it over an already-correct rootfs costs one
+read of a few small files and nothing else. Per account it writes:
+
+| File | What the projection writes for each account |
+|---|---|
+| `/etc/passwd` | a login line — `name:x:uid:uid:Linux Account:/home/name:/bin/bash` — the uid the smallest free one at or above 1000 |
+| `/etc/group` | a private group `name:x:uid:` (the gid equals the uid, the USERGROUPS_ENAB idiom every desktop Linux ships), plus the elevation group's member list reconciled against the whole registry |
+| `/etc/shadow` | a line carrying the `$6$…` hash and the day the password was set; the app sets no expiry, so a guest password does not lapse |
+| `/home/name` | the home, mode `0750`, seeded from `/etc/skel` when the rootfs ships one — the seed copies only files the home does not already have, so a re-projection never overwrites a `.bashrc` a person has since edited |
+
+The elevation group is the family's, and the family facts are members of the
+`DistributionManager` interface (`app/src/main/java/dev/eclipse/ssh/linux/DistributionManager.kt`)
+rather than a switch in the state machine, so the manager re-projects without knowing the family —
+the same seam `nameSupplementaryGroups` uses:
+
+| | apt family (Ubuntu, this document's subject) | Alpine |
+|---|---|---|
+| Elevation group | `sudo` | `wheel` |
+| Its gid when the rootfs lacks it | 27 | 10 |
+| Guest shell | `/bin/bash` | `/bin/sh` |
+
+A sudo guest's membership is what the guest's sudoers acts on and what `getent group sudo` reports.
+The elevation group is created only when there is someone to put in it — an empty `sudo` group this
+app invented would be a line no distribution shipped and no user asked for — and a guest's elevation
+flag flipping is a projection away: the member list is reconciled against the whole registry, so
+turning elevation off drops the name and turning it on adds it, with no duplicate ever.
+
+### The two screens, and the rules between them
+
+Accounts are asked for in two places, and both compose the same form
+(`app/src/main/java/dev/eclipse/ssh/ui/settings/GuestAccountForm.kt`) — one form, two callers, so the
+rules and the fields cannot drift between them:
+
+- The **install dialog's "Accounts (optional)" section**, beside the preinstall picker, under the
+  same contract: nothing is added by default, and an empty list emits no `CREATE_ACCOUNTS` step. The
+  accounts travel with the install, and a failure inside that step is *not* a warning — the accounts
+  are what the user asked for by name, and an install that reported success without them would be the
+  "it installed" / "it works" conflation the pipeline exists to refuse.
+- The **Guest accounts management window**
+  (`app/src/main/java/dev/eclipse/ssh/ui/settings/LinuxAccountsActivity.kt`), opened from the "Guest
+  accounts" row on the userspace screen under the core's own Stopped/Running gate. It lists the
+  registry's accounts with their elevation badge, uid and home, and offers add, change-password,
+  toggle-elevation and delete.
+
+The form's validation is a **fast path, not a gate**: the core re-runs the rules against the rootfs's
+real `/etc/passwd` where the write happens, so a name the screen cannot know about — an account an
+import brought in, a registry the screen has not re-read — is still caught there, with the core's own
+sentence. What the fast path buys is the shape of the exchange: the Add button is disabled while the
+form is wrong, and the error sits under the field that is wrong. The rules:
+
+| Rule | The form's fast path | The core's gate |
+|---|---|---|
+| Username shape | `[a-z_][a-z0-9_-]{0,31}` — 1 to 32 characters, a lowercase letter or `_` first | the same pattern |
+| Reserved names | `root`, `ubuntu`, `debian`, `alpine` | the same set, plus every name the rootfs's `/etc/passwd` and the registry already hold |
+| Password floor | eight characters, imported from the core (`MIN_PASSWORD_LENGTH`) rather than restated | the same floor |
+| Confirmation | the two passwords must match — the one rule that is the form's alone | the core never sees a confirmation |
+
+A batch is **all-or-nothing**: the first request that breaks a rule throws its `AccountError` and
+nothing is registered, so a dialog that half worked can be corrected and retried without colliding
+with itself. The plaintext never touches disk — the pending list is held in composition memory, not
+the saved-state bundle (which is serialized across process death), and is cleared in the same tap
+that installs.
+
+### What an account is, and what it is not
+
+The honest version, because the accounts are the point at which this userspace's privilege story is
+most easily over-read:
+
+- **They are guest-level identities, not kernel-level ones.** Every process in the guest is, at the
+  kernel level, the app's own Android uid — proot's fake root is a fiction that stays inside the
+  rootfs, exactly as [The runtime model](#the-runtime-model) describes. The kernel sees the app's uid
+  for everything a guest account does.
+- **What they give is `su`/`sudo`/group semantics inside the userspace.** A session is fake root, and
+  the `setuid` family is trapped by the zygote's seccomp filter and answered by the fork's SIGSYS
+  handler — which `app/src/main/java/dev/eclipse/ssh/linux/ProotRuntime.kt` names as "what lets `su`
+  and `sudo` change identity at all." The password hash in `/etc/shadow` is the credential the guest's
+  PAM stack verifies against; from the app's own fake-root session `su` never asks for one
+  (`pam_rootok`), so the hash is what the guest's tools check when they do.
+- **Elevation is a group membership the guest's tools read.** A sudo guest is in the family's
+  elevation group in `/etc/group`, which is what the guest's sudoers acts on and what `getent group`
+  reports. It is not a kernel privilege: the setuid family is trapped and answered 0, so a sudo
+  account and a plain account differ in what the guest's tools believe, not in what the kernel
+  enforces.
+- **Kernel-level isolation remains the app's Android sandbox.** The accounts add nothing to it and
+  take nothing from it; a guest cannot reach another app's data any more than the app itself can.
+
+What the feature deliberately does **not** give: **no real uid separation at the kernel level** — two
+guest accounts' files are all owned by the app's uid, and the DAC separation between them is proot's
+fiction, not the kernel's, so the accounts are identities for `su`/`sudo`/group semantics, not
+isolation boundaries between people. And **no sshd in the guest** — the base install ships an SSH
+*client*, not a server, and nothing listens, so the accounts are not a remote-login surface; they are
+for the semantics inside the userspace.
+
+### What a rebuild costs a guest's home
+
+A reinstall that keeps the workspace — the ladder's deepest rung — rebuilds a guest's home **empty**.
+The registry re-creates the home directory and re-seeds it from `/etc/skel`, but the files a person
+put inside it are not part of what the rebuild parks: only the workspace (`/home/ubuntu/workspace`)
+is snapshotted and restored, so a guest home's contents go with the old rootfs. This is consistent
+with reinstall's existing contract — the reinstall costs the packages installed on top of the base
+system, and the workspace is the one thing it keeps — and a guest home is not an exception to it. A
+keep-workspace *uninstall* is the sharper edge: it takes the registry with the userspace, so the next
+install starts with no accounts at all until they are asked for again.
+
 ## ABI support
 
 | Android ABI | Ubuntu arch | Toolchain |
@@ -337,7 +510,9 @@ filesDir/linux/
 ├── tmp/               PROOT_TMP_DIR: proot's own scratch, one exec-<pid>-XXXXXX directory per
 │                      proot process while it runs. A Start clears the ones whose process is gone
 ├── install.lock       the cross-process install lock
-└── state.properties   the persisted lifecycle facts
+├── state.properties   the persisted lifecycle facts
+└── accounts.properties  the guest accounts registry — the source of truth /etc/passwd, /etc/group
+                         and /etc/shadow are projected from; see [Guest accounts](#guest-accounts)
 
 filesDir/linux-workspace-backup.tar.gz   (outside the root!)
     a keep-workspace uninstall's snapshot, restored by the next install

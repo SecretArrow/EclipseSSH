@@ -1,6 +1,7 @@
 package dev.eclipse.ssh.ui.settings
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -68,6 +70,7 @@ import dagger.hilt.android.AndroidEntryPoint
 import dev.eclipse.ssh.data.model.AppSettings
 import dev.eclipse.ssh.data.settings.SettingsRepository
 import dev.eclipse.ssh.feature.vault.VaultUnlockGate
+import dev.eclipse.ssh.linux.LinuxAccountRequest
 import dev.eclipse.ssh.linux.LinuxInstallStep
 import dev.eclipse.ssh.linux.LinuxUserspaceState
 import dev.eclipse.ssh.linux.OptionalPackage
@@ -196,6 +199,21 @@ class UbuntuActivity : SettingsDestinationActivity() {
             remember(extraIds) {
                 OptionalPackage.entries.filter { it.name in extraIds }
             }
+
+        /**
+         * The guest accounts the install dialog's account form has added, with their plaintext
+         * passwords, held for the length of the dialog.
+         *
+         * `remember`, and deliberately *not* `rememberSaveable` the way [extraIds] above is: the
+         * saved-state bundle is serialized to disk across process death, and a plaintext password
+         * must never go into it — the ticks above are a decision without a secret, this list is
+         * not. The cost is the rotation: a screen turn drops the pending accounts rather than risk
+         * a password on disk, and the user re-adds them. The list is also never persisted beyond
+         * the dialog, for the reason [LinuxUserspaceController.install]'s own parameters give:
+         * what the user asked for describes *this* install, and a field holding it would arm a
+         * later Repair with accounts nobody re-confirmed.
+         */
+        var pendingAccounts by remember { mutableStateOf(listOf<LinuxAccountRequest>()) }
 
         /**
          * The entries this device's architecture cannot install, by name — the dialog's half of the
@@ -421,6 +439,34 @@ class UbuntuActivity : SettingsDestinationActivity() {
                     ui.health?.describe() ?: "Not checked yet",
                 ) {
                     TextButton(onClick = { linuxUserspace.refreshHealth() }) { Text("Verify") }
+                }
+            }
+
+            // The guest accounts, offered only where the core will accept a mutation: the
+            // management screen's operations are refused by the manager in every other state
+            // (LinuxUserspaceManager's own gate — Stopped and Running are the two states in which
+            // the rootfs is a userspace this app vouches for), and a row that can only fail is the
+            // lie this screen's class doc is against. The count is read at composition time: the
+            // registry is a small properties file, and the honest number is the one on disk right
+            // now, including accounts created since the screen opened.
+            if (state is LinuxUserspaceState.Stopped || state is LinuxUserspaceState.Running) {
+                val accountCount = linuxUserspace.listAccounts().size
+                SettingRow(
+                    Icons.Default.Person,
+                    "Guest accounts",
+                    if (accountCount == 0) {
+                        "None yet · sudoers and plain accounts inside the guest"
+                    } else {
+                        "$accountCount account(s) · sudoers and plain accounts inside the guest"
+                    },
+                ) {
+                    TextButton(
+                        onClick = { context.startActivity(Intent(context, LinuxAccountsActivity::class.java)) },
+                        // Named for the row it opens, the same shape the Settings list's own
+                        // "Open" buttons carry: several of those read identically to a screen
+                        // reader, and so would this one without the row's name on it.
+                        modifier = Modifier.semantics { contentDescription = "Guest accounts" },
+                    ) { Text("Open") }
                 }
             }
 
@@ -683,13 +729,29 @@ class UbuntuActivity : SettingsDestinationActivity() {
                             unsupportedIds = unsupportedExtraIds,
                             onSelectionChange = { extraIds = it },
                         )
+                        // The accounts, beside the preinstalls and under the same contract: nothing
+                        // is added by default, an empty list emits no CREATE_ACCOUNTS step and moves
+                        // no percentage, and the explainer says what the optional part is for. The
+                        // section lives in its own file because the management screen adds the same
+                        // form from its own side — one form, two callers (see GuestAccountForm.kt).
+                        InstallAccountsSection(
+                            pending = pendingAccounts,
+                            onAdd = { pendingAccounts = pendingAccounts + it },
+                            onRemove = { name -> pendingAccounts = pendingAccounts.filterNot { it.username == name } },
+                        )
                     }
                 },
                 confirmButton = {
                     TextButton(
                         onClick = {
                             confirmInstall = false
-                            linuxUserspace.install(selectedExtras)
+                            // The plaintext travels only for this call: the list is captured,
+                            // cleared in the same tap, and handed to the install, which hashes each
+                            // password inside the pipeline and keeps only the hashes. An empty list
+                            // is the no-accounts install — the core's own gate skips the step.
+                            val requests = pendingAccounts
+                            pendingAccounts = emptyList()
+                            linuxUserspace.install(selectedExtras, requests)
                         },
                     ) { Text("Install") }
                 },
@@ -1129,6 +1191,7 @@ private fun describeSetupStep(
             SetupStep.CONFIGURE_APT -> "Configuring package sources"
             SetupStep.UPDATE_PACKAGES -> "Updating package lists"
             SetupStep.INSTALL_BASE_PACKAGES -> "Installing the base packages"
+            SetupStep.CREATE_ACCOUNTS -> "Creating the guest accounts"
             SetupStep.INSTALL_EXTRA_PACKAGES -> "Installing the extra packages"
             SetupStep.VERIFY -> "Verifying"
         }

@@ -44,6 +44,7 @@ class DebianDistributionManager(
     aptUpdateAttemptTimeoutMs: Long = APT_UPDATE_ATTEMPT_TIMEOUT_MS,
     installer: RootfsInstaller? = null,
     diagnostics: UserspaceDiagnostics = UserspaceDiagnostics(),
+    accountRegistry: AccountRegistry? = null,
 ) : UbuntuDistributionManager(
         distro = distro,
         runtime = runtime,
@@ -56,6 +57,7 @@ class DebianDistributionManager(
         aptUpdateAttemptTimeoutMs = aptUpdateAttemptTimeoutMs,
         installer = installer,
         diagnostics = diagnostics,
+        accountRegistry = accountRegistry,
     ) {
     /**
      * The distro's own archive base, when the entry carries one — `deb.debian.org/debian`,
