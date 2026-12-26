@@ -192,6 +192,22 @@ class SshConnectionManager
          * exchange algorithm, so the one server generation it named by name — `diffie-hellman-group1-sha1`
          * — could not be reached with it on. MINA's defaults stop at group14-*sha256*, matching OpenSSH,
          * so the SHA-1 groups belong here.
+         *
+         * ## Post-quantum, explicitly
+         *
+         * `postQuantumKeyExchanges` is the ordering this app actually puts on the wire, written out
+         * rather than inherited: the four NIST-standardised hybrids first — `mlkem768x25519-sha256`
+         * and `mlkem768nistp256-sha256` (FIPS 203 ML-KEM-768 combined with X25519 / NIST P-256),
+         * `mlkem1024nistp384-sha384` (ML-KEM-1024 with P-384), and `sntrup761x25519-sha512` in both
+         * its IETF and OpenSSH spellings — then the classical curves. Each entry still runs through
+         * [OptionalFeature.isSupported], because whether the Bouncy Castle underneath can do ML-KEM
+         * is a property of the runtime, not of the source: on a JVM whose `BC` answers for the
+         * algorithm the PQC names resolve and go first; where it does not they drop out silently and
+         * the session still has a full classical list to negotiate with.
+         *
+         * [PqcReadinessTest] pins the two ends of that: the hybrid resolves to supported on this
+         * classpath, and ML-KEM-768 itself round-trips through the bundled provider — so the
+         * capability the ordering relies on cannot regress without failing the build.
          */
         private val legacyCiphers =
             listOf(
@@ -213,7 +229,18 @@ class SshConnectionManager
         private val modernCipherFactories = client.cipherFactories.without(legacyCiphers)
         private val modernMacFactories = client.macFactories.without(legacyMacs)
         private val modernSignatureFactories = client.signatureFactories.without(legacySignatures)
-        private val modernKeyExchangeFactories = client.keyExchangeFactories.without(legacyKeyExchanges)
+
+        /**
+         * The NIST-standardised hybrid key exchanges, offered before everything classical.
+         *
+         * Named here only for the documentation above; the ordering itself lives in
+         * [withPostQuantumHybridsFirst] so the rule and its test are one artefact. Constructed by
+         * filtering the client's own factories by name rather than by re-listing
+         * `BuiltinDHFactories` entries, so a future MINA that adds or renames a hybrid follows the
+         * library's spelling rather than diverging from it here.
+         */
+        private val modernKeyExchangeFactories: List<KeyExchangeFactory> =
+            withPostQuantumHybridsFirst(client.keyExchangeFactories.without(legacyKeyExchanges))
 
         /**
          * The legacy key exchanges as SSHD factories, filtered by [OptionalFeature.isSupported] because
@@ -1557,6 +1584,30 @@ internal fun compressionFactories(enabled: Boolean): List<NamedFactory<Compressi
         listOf(BuiltinCompressions.delayedZlib, BuiltinCompressions.zlib)
             .filter(BuiltinCompressions::isSupported)
     return preferred + none
+}
+
+/**
+ * The NIST-standardised hybrid key exchanges this app leads its proposal with, matched by name.
+ *
+ * File-level and internal so [PqcReadinessTest] can pin the ordering rule itself, not just the
+ * capability underneath it: given any factory list, the hybrids named here come out first and
+ * everything else keeps its incoming order behind them. [SshConnectionManager] applies this to
+ * the client's own key-exchange factories, which is the same list a session proposes whenever
+ * a host has no key-exchange preference of its own.
+ */
+internal fun withPostQuantumHybridsFirst(
+    factories: List<KeyExchangeFactory>,
+    hybrids: Set<String> =
+        setOf(
+            "sntrup761x25519-sha512",
+            "sntrup761x25519-sha512@openssh.com",
+            "mlkem768x25519-sha256",
+            "mlkem768nistp256-sha256",
+            "mlkem1024nistp384-sha384",
+        ),
+): List<KeyExchangeFactory> {
+    val (hybrid, classical) = factories.partition { it.name in hybrids }
+    return hybrid + classical
 }
 
 /**
