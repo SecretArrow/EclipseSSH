@@ -991,14 +991,16 @@ data class AppSettings(
      */
     val terminalCursorStyle: String = "block",
     /**
-     * Whether the system bars stay on screen while a terminal session is open.
+     * Whether the status bar stays on screen while a terminal session is open.
      *
-     * Off by default because immersive is what a terminal is for on a phone: every pixel of a small
-     * screen belongs to the shell, and the status and navigation bars are reclaimed for it. Some
-     * users prefer the bars to stay — a gesture-navigation back swipe is easier to trust when the bar
-     * marking its edge is visible, and the clock survives - so this holds the bars on screen instead.
-     * The terminal still composes edge to edge and still fills everything the bars leave it; only
-     * the decision to hide them is overridden.
+     * Off by default because immersive is what a terminal is for on a phone: the status bar's strip
+     * along the top edge is reclaimed for the shell. The navigation bar is never this setting's to
+     * hide - it carries the system's Back and Recents controls, and a terminal that takes those
+     * away is a screen the user can only leave through the gesture the bar itself marks - so it
+     * stays visible whatever this says. Some users prefer even the status bar to stay - the clock
+     * survives a long session - so this holds that bar on screen instead. The terminal still
+     * composes edge to edge and still fills everything the bars leave it; only the decision to
+     * hide the status bar is overridden.
      */
     val terminalKeepSystemBars: Boolean = false,
     /**

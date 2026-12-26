@@ -359,7 +359,11 @@ class UbuntuActivity : SettingsDestinationActivity() {
                     // exists to prevent.
                     LinearProgressIndicator(
                         progress = { state.percent / 100f },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
+                        // Edge to edge with the section Card it sits in, not inset to the text
+                        // column: a bar that starts where the rows' titles do reads as floating
+                        // between rows, and on a rounded card the full-width bar is the only
+                        // position that does not look like a mistake of the padding around it.
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
                     )
                     // The pause is offered only for the download, the one phase where stopping is
                     // cheap and resuming is byte-exact: a fragment on disk and a Range request
@@ -478,12 +482,18 @@ class UbuntuActivity : SettingsDestinationActivity() {
             // while nothing is installed, because once anything is on disk the installed version
             // is the only relevant one (Repair and Start operate on it) — the same lifecycle the
             // dropdown had.
+            //
+            // No horizontal padding of its own: the section Card this sits inside already insets
+            // its rows from the window, so an extra 16dp here put the grid's edge twice as far in
+            // as every SettingRow around it — the cards looked indented relative to the rows
+            // above and below them, which read as a layout bug rather than a choice. The grid
+            // draws to the card's edge like the rows do, and the grid's own internal spacing is
+            // what keeps neighbouring cards apart.
             if (state is LinuxUserspaceState.NotInstalled && ui.availableVersions.isNotEmpty()) {
                 DistroCardGrid(
                     distros = ui.availableVersions,
                     selected = distro,
                     onSelect = { linuxUserspace.selectDistro(it.id) },
-                    modifier = Modifier.padding(horizontal = 16.dp),
                 )
             }
 
@@ -634,12 +644,12 @@ class UbuntuActivity : SettingsDestinationActivity() {
                     // No denominator (a provider that will not report a size): an indeterminate bar
                     // is the honest drawing, where a bar at zero would claim to know it is at zero.
                     LinearProgressIndicator(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
                     )
                 } else {
                     LinearProgressIndicator(
                         progress = { percent / 100f },
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(8.dp)),
                     )
                 }
             }

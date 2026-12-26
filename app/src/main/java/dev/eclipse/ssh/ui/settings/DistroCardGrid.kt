@@ -1,6 +1,7 @@
 package dev.eclipse.ssh.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -44,6 +45,17 @@ import dev.eclipse.ssh.linux.LinuxDistro
  * says so in semantics (the highlight is colour alone otherwise, which is exactly the fact a
  * screen reader cannot see); the description states it rather than duplicating the card's own
  * text, because a Card's merged children already announce the name, tag and tagline.
+ *
+ * The card width is a *target* the row width produces, not a constant: the fixed 172dp the
+ * chooser first shipped with truncated "Debian 12 (bookworm)" and "Chimera 2026-11-03" to an
+ * ellipsis in the title (the one line that names the choice), while still wasting a third of
+ * a 411dp row two cards did not fill. [BoxWithConstraints] makes the arithmetic local: the
+ * row splits into pairs sharing what is left after the 8dp gap — `(rowWidth - 8) / 2`, which
+ * is 186dp on a phone body — and every card takes exactly that, so the pairs are
+ * equal-width, edge-aligned with each other, and the longest real name fits whole (the
+ * "Debian 12 (bookworm)" title needs ~170dp including its 12dp inner paddings). The floor of
+ * 148dp keeps a narrower-than-phone constraint from making the cards too small to hold their
+ * own text: below that width one card simply takes the row alone, and the FlowRow wraps.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -53,61 +65,68 @@ fun DistroCardGrid(
     onSelect: (LinuxDistro) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    FlowRow(
-        modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        distros.forEach { distro ->
-            val isSelected = distro.id == selected.id
-            Card(
-                onClick = { onSelect(distro) },
-                shape = RoundedCornerShape(12.dp),
-                colors =
-                    if (isSelected) {
-                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
-                    } else {
-                        CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
-                    },
-                modifier =
-                    Modifier
-                        .width(172.dp)
-                        .semantics {
-                            role = Role.Button
-                            if (isSelected) {
-                                this.selected = true
-                                contentDescription = "Selected"
-                            }
+    BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
+        val gap = 8.dp
+        // The row splits into pairs sharing what is left after the one gap between them, and a
+        // floor keeps a narrower-than-phone constraint from making the cards too small to hold
+        // their own text: below that width one card simply takes the row alone.
+        val cardWidth = maxOf((maxWidth - gap) / 2, 148.dp)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalArrangement = Arrangement.spacedBy(gap),
+        ) {
+            distros.forEach { distro ->
+                val isSelected = distro.id == selected.id
+                Card(
+                    onClick = { onSelect(distro) },
+                    shape = RoundedCornerShape(12.dp),
+                    colors =
+                        if (isSelected) {
+                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                        } else {
+                            CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                         },
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text(
-                        distro.displayName,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        DistroPresentation.familyTag(distro),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                    )
-                    Text(
-                        DistroPresentation.tagline(distro),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    DistroPresentation.downloadSizeLabel(distro)?.let { size ->
+                    modifier =
+                        Modifier
+                            .width(cardWidth)
+                            .semantics {
+                                role = Role.Button
+                                if (isSelected) {
+                                    this.selected = true
+                                    contentDescription = "Selected"
+                                }
+                            },
+                ) {
+                    Column(Modifier.padding(12.dp)) {
                         Text(
-                            size,
+                            distro.displayName,
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            DistroPresentation.familyTag(distro),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                         )
+                        Text(
+                            DistroPresentation.tagline(distro),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        DistroPresentation.downloadSizeLabel(distro)?.let { size ->
+                            Text(
+                                size,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
                     }
                 }
             }
