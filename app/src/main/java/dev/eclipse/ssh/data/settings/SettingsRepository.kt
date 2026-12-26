@@ -126,8 +126,8 @@ internal fun settingsFrom(prefs: Preferences) =
             (prefs[Keys.terminalScrollback] ?: 2_000)
                 .coerceIn(SettingsRepository.MIN_SCROLLBACK, SettingsRepository.MAX_SCROLLBACK),
         terminalCursorStyle = prefs[Keys.terminalCursorStyle] ?: "block",
-        // Absent on every install that predates the setting; the default is the immersive behaviour
-        // those installs already had.
+        // Absent on every install that predates the setting; the default is the behaviour those
+        // installs had - status bar hidden for the shell, navigation bar never hidden.
         terminalKeepSystemBars = prefs[Keys.terminalKeepSystemBars] ?: false,
         // Settings takes effect on the next recomposition rather than the next app start.
         transferBytesPerSecond =

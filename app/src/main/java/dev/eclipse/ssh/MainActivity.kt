@@ -1415,12 +1415,13 @@ private fun EclipseWorkspace(
             openSessionId?.let { id -> state.tabs.any { it.id == id } } == true
 
     /**
-     * The same moment, minus the system bars, when the user chose to keep them.
+     * The same moment, minus the status bar, when the user chose to keep even that.
      *
      * [AppSettings.terminalKeepSystemBars] is the one opt-out from immersive: some users want the
-     * navigation bar's back gesture visibly marked, or the clock to survive a long session. The app's
-     * own chrome still goes - the shell keeps the space either way - but the system's bars stay on
-     * screen, which is what the setting says and all it says.
+     * clock to survive a long session. The app's own chrome still goes - the shell keeps the space
+     * either way - but the status bar stays on screen, which is what the setting says and all it
+     * says. The navigation bar is not part of either state: Back and Recents stay reachable, so
+     * `terminalImmersive` never hides them.
      */
     val terminalImmersive = terminalSessionOpen && !state.settings.terminalKeepSystemBars
     // Back leaves the shell, not the app. A full-screen terminal has no navigation on screen, so
@@ -1428,16 +1429,23 @@ private fun EclipseWorkspace(
     // session with it.
     BackHandler(enabled = terminalSessionOpen) { openSessionId = null }
     /**
-     * Hides the status and navigation bars while the shell is on screen, and puts them back afterwards.
+     * Hides the status bar while the shell is on screen, and puts it back afterwards.
+     *
+     * The navigation bar is deliberately NOT hidden, ever: it carries the system's Back and Recents
+     * controls, and a terminal that takes those away is a screen the user can only leave through a
+     * gesture the bar itself is supposed to mark. Hiding it also removed the Recents affordance
+     * entirely, which is how a session stopped being reachable from the app-switcher at all. The
+     * status bar alone is the immersive half that actually buys the terminal space - the clock and
+     * notification strip along the top edge - so that is all this hides.
      *
      * [WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE] rather than a permanent
-     * hide: a swipe from the edge brings the bars back over the terminal for as long as they are
-     * wanted, so nothing becomes unreachable - which matters on a gesture-navigation device, where the
-     * back gesture lives in that same edge.
+     * hide: a swipe from the edge brings the bar back over the terminal for as long as it is
+     * wanted, so nothing becomes unreachable - which matters on a gesture-navigation device, where
+     * the back gesture lives in that same edge.
      *
      * The restore is in `onDispose`, so leaving the session, the activity being destroyed and the
-     * composition going away all put the bars back. Without that, a session left open would take the
-     * system bars away from whatever the user went to next. `runCatching` because this is decoration:
+     * composition going away all put the bar back. Without that, a session left open would take the
+     * status bar away from whatever the user went to next. `runCatching` because this is decoration:
      * an OEM window implementation that refuses an inset call must not take the process down with a
      * live session behind it, and the terminal is perfectly usable with the bars still showing.
      */
@@ -1449,13 +1457,13 @@ private fun EclipseWorkspace(
             runCatching {
                 controller.systemBarsBehavior =
                     WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                controller.hide(WindowInsetsCompat.Type.systemBars())
+                controller.hide(WindowInsetsCompat.Type.statusBars())
             }
         }
         onDispose {
             if (terminalImmersive && controller != null) {
                 runCatching {
-                    controller.show(WindowInsetsCompat.Type.systemBars())
+                    controller.show(WindowInsetsCompat.Type.statusBars())
                 }
             }
         }
@@ -5802,11 +5810,14 @@ private fun SettingsScreen(
             )
         }
         // Next to the theme because both decide what the terminal screen looks like. The subtitle
-        // states the default so an untouched row explains what the app does on its own.
+        // states the default so an untouched row explains what the app does on its own. The
+        // navigation bar is not either state's to hide: it carries Back and Recents, so the row's
+        // "whole screen" means the status bar strip along the top, and the switch only decides
+        // whether even that stays.
         SettingRow(
             Icons.Default.Terminal,
             "Keep system bars during sessions",
-            "Off by default: sessions take the whole screen. On, the status and navigation bars stay visible over the terminal",
+            "Off by default: sessions hide the status bar for space. The navigation bar stays visible either way; on, the status bar stays too",
         ) { Switch(checked = state.settings.terminalKeepSystemBars, onCheckedChange = onTerminalKeepSystemBars) }
         // The switch hides the chip entire, because the chip is now the count and nothing else: a
         // terminal that does not want the number would be drawing an empty surface over the grid.
