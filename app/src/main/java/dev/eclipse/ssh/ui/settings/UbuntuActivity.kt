@@ -7,6 +7,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -170,6 +172,7 @@ class UbuntuActivity : SettingsDestinationActivity() {
 
     override val screenTitle = "Linux on this device"
 
+    @OptIn(ExperimentalLayoutApi::class)
     @Composable
     override fun Body(
         settings: AppSettings,
@@ -513,12 +516,22 @@ class UbuntuActivity : SettingsDestinationActivity() {
             // Restart and Uninstall are three coequal controls and capping the third to fit a label
             // column would demote whichever action the layout happened to squeeze.
             //
+            // A [FlowRow] rather than a plain Row, because the Row broke exactly where a Row always
+            // breaks: unweighted children are measured at their own width first and squeeze whatever
+            // is left, and on a narrow screen the four buttons here asked for more than the width
+            // had. "Restart" was the one without an icon, so it was the one that gave up letters -
+            // it wrapped mid-word to "Res / tart", and "Uninstall" past it dropped off the line
+            // entirely. A FlowRow never squeezes: each button is measured whole, and the first one
+            // that does not fit moves down to a line of its own instead of losing characters. The
+            // row grows by one line when the screen is too narrow for everything at once, which is
+            // the honest cost of keeping every label legible.
+            //
             // Absent, not disabled, while an operation is in flight - the rule in the class KDoc, and
             // the same `busy` the transfer rows below obey. A disabled Install would still be a
             // control that names an action already running, and this row is the one place on the
             // screen where a stray tap can restart a pipeline or end one.
             if (!busy) {
-                Row(
+                FlowRow(
                     Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {

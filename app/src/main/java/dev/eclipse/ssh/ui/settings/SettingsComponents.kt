@@ -76,8 +76,13 @@ fun SettingsSection(
  * always keep the rest of the row, and every control the app actually puts here (a `Switch`, a
  * `TextButton`, a compact dropdown) fits inside the cap on any screen this app supports.
  *
- * The title is one line with an ellipsis for the same reason. The subtitle is allowed to wrap: it is
- * prose describing the setting, not a value, and some of them genuinely need two lines.
+ * The title takes up to two lines with an ellipsis beyond that. It used to be one line, and on a
+ * narrow phone the cap on the trailing slot squeezed the title column until the ellipsis did the
+ * naming: "Export the root filesystem" reached the user as "Export the root fil…" — a row whose
+ * label was itself truncated mid-word while the screen it sat on had vertical room to spare. Two
+ * lines spends the row height the subtitle already proves the row can afford, and a title that
+ * wraps is readable where a title that clips is a guess. The subtitle is allowed to wrap the same
+ * way: it is prose describing the setting, not a value, and some of them genuinely need two lines.
  */
 @Composable
 fun SettingRow(
@@ -90,7 +95,7 @@ fun SettingRow(
         Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(21.dp))
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
-            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Spacer(Modifier.width(10.dp))
