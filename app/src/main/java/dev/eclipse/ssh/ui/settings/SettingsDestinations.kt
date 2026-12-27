@@ -5,19 +5,26 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -26,10 +33,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dagger.hilt.android.AndroidEntryPoint
 import dev.eclipse.ssh.data.model.AppSettings
 import dev.eclipse.ssh.data.settings.SettingsRepository
+import dev.eclipse.ssh.terminal.TERMINAL_COLUMN_RANGE
+import dev.eclipse.ssh.terminal.TERMINAL_ROW_RANGE
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -148,6 +158,16 @@ abstract class ChoiceDestinationActivity : SettingsDestinationActivity() {
     protected open fun optionLabel(option: Int): String = if (option == 0) "Off" else "$option s"
 
     /**
+     * The range a custom-typed value may land in, or null when this screen offers only the
+     * [options]. Non-null adds a "Custom…" chip under the presets and a numeric field behind
+     * it, because the presets answer the question most people ask and a few settings - the
+     * terminal's width and height in particular - get measured by the person asking rather
+     * than picked from a list. The range is the store's own clamp, so a value the field
+     * accepts is a value [SettingsRepository] will keep.
+     */
+    protected open val customRange: IntRange? = null
+
+    /**
      * Which choice the screen opens on, when the stored value is not one of [options].
      *
      * Only `clearClipboardAfterSeconds` needs this: its list deliberately omits 300 and above, so a
@@ -209,6 +229,72 @@ abstract class ChoiceDestinationActivity : SettingsDestinationActivity() {
                         },
                         label = { Text(optionLabel(option)) },
                     )
+                }
+                // The custom entry, offered only where a range says what "any value" means. The
+                // presets answer the common question, and a terminal width is the case that
+                // outgrew them: a user who measured their own need - 90 columns for a pane
+                // layout, 40 rows so a TUI's panes stack the way they like - had no chip to
+                // hold before this. Selected whenever the stored value is not one of the
+                // presets, so a custom value stays visibly chosen rather than reading as unset.
+                if (customRange != null) {
+                    val range = customRange!!
+                    var showCustom by remember { mutableStateOf(false) }
+                    FilterChip(
+                        selected = chosen !in options,
+                        onClick = { showCustom = true },
+                        label = { Text("Custom…") },
+                    )
+                    if (showCustom) {
+                        var text by remember { mutableStateOf(if (chosen in range) "$chosen" else "") }
+                        val parsed = text.toIntOrNull()
+                        val valid = parsed != null && parsed in range
+                        AlertDialog(
+                            onDismissRequest = { showCustom = false },
+                            title = { Text(screenTitle) },
+                            text = {
+                                Column {
+                                    Text(
+                                        "$subtitle · between ${range.first} and ${range.last}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    Spacer(Modifier.height(12.dp))
+                                    OutlinedTextField(
+                                        value = text,
+                                        onValueChange = { text = it.filter(Char::isDigit).take(5) },
+                                        singleLine = true,
+                                        isError = text.isNotEmpty() && !valid,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                        trailingContent = {
+                                            if (parsed != null && parsed in range) {
+                                                Text(optionLabel(parsed))
+                                            }
+                                        },
+                                    )
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(
+                                    enabled = valid,
+                                    onClick = {
+                                        showCustom = false
+                                        val value = parsed ?: return@TextButton
+                                        chosen = value
+                                        scope.launch {
+                                            try {
+                                                write(repository, value)
+                                            } catch (failure: Throwable) {
+                                                reportWriteFailure(report, what, failure)
+                                            }
+                                        }
+                                    },
+                                ) { Text("Set") }
+                            },
+                            dismissButton = {
+                                TextButton(onClick = { showCustom = false }) { Text("Cancel") }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -307,6 +393,10 @@ class TerminalWidthActivity : ChoiceDestinationActivity() {
     override val icon = Icons.Default.Terminal
     override val options = SettingsRepository.TERMINAL_MIN_COLUMN_CHOICES
 
+    // Any width the store keeps, typed rather than picked: 90 columns for a pane layout is as
+    // legitimate as any chip on the list.
+    override val customRange = TERMINAL_COLUMN_RANGE
+
     override fun stored(settings: AppSettings) = settings.terminalMinColumns
 
     override suspend fun write(
@@ -336,6 +426,10 @@ class TerminalHeightActivity : ChoiceDestinationActivity() {
     override val subtitle = "At least this many rows; the screen shows what fits and scrolls the rest"
     override val icon = Icons.Default.Terminal
     override val options = SettingsRepository.TERMINAL_ROW_CHOICES
+
+    // Same reasoning as the width's custom field: the presets stop where somebody else's
+    // measurement starts.
+    override val customRange = TERMINAL_ROW_RANGE
 
     override fun stored(settings: AppSettings) = settings.terminalRows
 

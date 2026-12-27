@@ -28,6 +28,8 @@ data class EditorPrefs(
     val showLineNumbers: Boolean = true,
     /** How many columns one tab occupies; clamped to [EditorPrefsCodec.TAB_SIZE_MIN]..[EditorPrefsCodec.TAB_SIZE_MAX]. */
     val tabSize: Int = 4,
+    /** The editor's text size in sp; clamped to [EditorPrefsCodec.FONT_SIZE_MIN]..[EditorPrefsCodec.FONT_SIZE_MAX]. */
+    val fontSizeSp: Int = EditorPrefsCodec.DEFAULT_FONT_SIZE_SP,
     /** Whether the Tab key inserts spaces instead of the tab character. */
     val spacesInsteadOfTabs: Boolean = false,
     /** Whether auto-save runs at all; off turns the whole heartbeat off, delay included. */
@@ -61,6 +63,18 @@ object EditorPrefsCodec {
     /** Above this, half the editor's width is gone before the first character of a line appears. */
     const val TAB_SIZE_MAX = 16
 
+    /** The size the editor's text is set to, in sp, until the sheet says otherwise. */
+    const val DEFAULT_FONT_SIZE_SP = 13
+
+    /**
+     * Below 10 sp the prose a config file is mostly made of stops being readable; the terminal's
+     * own floor is 8 and that floor exists for grids, not for prose.
+     */
+    const val FONT_SIZE_MIN = 10
+
+    /** Above 24 sp a ~90-column line of shell script wraps on every phone, and the editor lies. */
+    const val FONT_SIZE_MAX = 24
+
     /**
      * Below 250 ms the autosave fires mid-typing-burst — saving on nearly every pause is a
      * network write per sentence, and on SFTP that is real round-trips.
@@ -91,6 +105,8 @@ object EditorPrefsCodec {
                 wordWrap = root.booleanOr("wordWrap", false),
                 showLineNumbers = root.booleanOr("showLineNumbers", true),
                 tabSize = root.intIn("tabSize", 4, TAB_SIZE_MIN, TAB_SIZE_MAX),
+                fontSizeSp =
+                    root.intIn("fontSizeSp", DEFAULT_FONT_SIZE_SP, FONT_SIZE_MIN, FONT_SIZE_MAX),
                 spacesInsteadOfTabs = root.booleanOr("spacesInsteadOfTabs", false),
                 autoSaveEnabled = root.booleanOr("autoSaveEnabled", true),
                 autoSaveDelayMillis =
@@ -121,6 +137,7 @@ object EditorPrefsCodec {
             .put("wordWrap", prefs.wordWrap)
             .put("showLineNumbers", prefs.showLineNumbers)
             .put("tabSize", prefs.tabSize)
+            .put("fontSizeSp", prefs.fontSizeSp)
             .put("spacesInsteadOfTabs", prefs.spacesInsteadOfTabs)
             .put("autoSaveEnabled", prefs.autoSaveEnabled)
             .put("autoSaveDelayMillis", prefs.autoSaveDelayMillis)

@@ -167,6 +167,15 @@ private const val TERMINAL_INPUT_DESCRIPTION = "Terminal input"
  * @param resizeSuspended true while a layout change is temporary (menu open, IME
  *   animating): the library holds its grid rather than resizing under it.
  * @param onImeVisibilityChanged the IME's answer, for the screen's focus logic.
+ * @param forcedSize the exact grid to draw as (rows, columns), or null to let the
+ *   library measure the box. When set, the library also recomputes the font size so
+ *   the whole grid fits the viewport - this is how a custom width and the PC-width
+ *   view put a 132-column line on a phone screen without anyone panning.
+ * @param onPageGesture vertical drags in the viewport's left third reach here as
+ *   VTermKey.PAGEUP / VTermKey.PAGEDOWN once per few text rows; the app dispatches
+ *   them to the emulator so a full-screen TUI - opencode's picker, less, a pager -
+ *   moves its own selection instead of the gesture landing on scrollback that the
+ *   alternate screen does not have.
  */
 @Composable
 fun ConnectBotTerminal(
@@ -182,6 +191,8 @@ fun ConnectBotTerminal(
     modifier: Modifier = Modifier,
     resizeSuspended: Boolean = false,
     onImeVisibilityChanged: (Boolean) -> Unit = {},
+    forcedSize: Pair<Int, Int>? = null,
+    onPageGesture: ((Int) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     // The app's own monospace font (JetBrains Mono bundle) with the system's
@@ -220,5 +231,7 @@ fun ConnectBotTerminal(
         onPasteRequest = onPasteRequest,
         onImeVisibilityChanged = onImeVisibilityChanged,
         resizeSuspended = resizeSuspended,
+        forcedSize = forcedSize,
+        onPageGesture = onPageGesture,
     )
 }

@@ -136,6 +136,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
@@ -293,6 +294,7 @@ import dev.eclipse.ssh.ui.terminal.KeyBarPrefsCodec
 import dev.eclipse.ssh.ui.terminal.TerminalKeyRow
 import dev.eclipse.ssh.ui.terminal.TerminalMonoFontFamily
 import dev.eclipse.ssh.ui.terminal.rememberTerminalLatches
+import dev.eclipse.ssh.ui.terminal.PC_WIDTH_COLUMNS
 import dev.eclipse.ssh.ui.terminal.terminalTextInset
 import dev.eclipse.ssh.ui.terminal.toVTermKey
 import dev.eclipse.ssh.ui.terminal.vTermModifiers
@@ -3374,6 +3376,74 @@ private fun TerminalScreen(
         }
 
     /**
+     * The PC-width view, as a per-session lens: on, the grid is forced to [PC_WIDTH_COLUMNS]
+     * columns - the width a desktop terminal has drawn at since the VT320 - and the library
+     * shrinks the font until the whole width fits, so a TUI laid out for a PC shows its full
+     * line at once. Remembered across rotations and recurrences of this screen per session,
+     * and simply not there in the next session: it is a view, not a setting, because the width
+     * setting already exists and this toggle answers a different question - "this one shell,
+     * right now, wide".
+     */
+    var pcWidthView by rememberSaveable(activeTab.id) { mutableStateOf(false) }
+
+    /**
+     * The character cell at the session's font size - the app's own copy of the measurement
+     * the library makes (an "M" for the width, ascent plus descent for the height).
+     *
+     * [forcedSize] has to name both axes, but the settings floor only one of them; the other
+     * still has to be told what *would* have fitted, and that estimate is what this cell is
+     * for. Measured against the box below rather than trusted from it, because the library
+     * snaps its cell to whole pixels and a fractional height drifts a row every few dozen -
+     * and an estimate that lands a row either side of the truth costs nothing: the library
+     * only uses the free axis to keep it at "roughly what fit before".
+     */
+    val density = LocalDensity.current
+    val charCell =
+        remember(liveFontSize, density, context) {
+            val paint = android.text.TextPaint(terminalTypeface(context))
+            paint.textSize = with(density) { liveFontSize.sp.toPx() }
+            val metrics = paint.fontMetrics
+            Pair(paint.measureText("M"), (metrics.descent - metrics.ascent).coerceAtLeast(1f))
+        }
+
+    /** The box the terminal draws in, in pixels - the viewport the free axis is estimated against. */
+    var gridPx by remember { mutableStateOf(android.util.Size(0, 0)) }
+
+    /**
+     * The exact grid the library is told to draw, or null to let it measure the box itself.
+     *
+     * A width or height floor in the settings used to change nothing: the value reached the
+     * settings screen, the subtitles promised "at least N columns", and the grid ignored both -
+     * the renderer measures its box and reports whatever fits, so the server was told the box
+     * and the floor was a number in a store. This is the wiring: a floor on either axis turns
+     * into a forced grid whose free axis keeps its natural size, and the library then resizes
+     * the pty to exactly this and shrinks the font until it fits the viewport. Off on both
+     * axes means the old behaviour - the box, the font the user chose, nothing forced.
+     */
+    val forcedSize: Pair<Int, Int>? =
+        remember(pcWidthView, state.settings.terminalMinColumns, state.settings.terminalRows, charCell, gridPx) {
+            val colsFloor = maxOf(state.settings.terminalMinColumns, if (pcWidthView) PC_WIDTH_COLUMNS else 0)
+            val rowsFloor = state.settings.terminalRows
+            if (colsFloor <= 0 && rowsFloor <= 0) {
+                null
+            } else {
+                val naturalCols =
+                    if (gridPx.width > 0 && charCell.first > 0f) {
+                        (gridPx.width / charCell.first).toInt().coerceAtLeast(1)
+                    } else {
+                        80
+                    }
+                val naturalRows =
+                    if (gridPx.height > 0 && charCell.second > 0f) {
+                        (gridPx.height / charCell.second).toInt().coerceAtLeast(1)
+                    } else {
+                        24
+                    }
+                (if (rowsFloor > 0) rowsFloor else naturalRows) to (if (colsFloor > 0) colsFloor else naturalCols)
+            }
+        }
+
+    /**
      * The IME's own answer about whether it is up, straight from the terminal's
      * ImeInputView. The ConnectBot engine owns focus and the IME session (a tap on
      * the grid focuses and shows it; the library never reopens it on new output),
@@ -3437,6 +3507,8 @@ private fun TerminalScreen(
             onPaste = { onPaste(activeTab.id) },
             keyRowVisible = state.settings.terminalKeyRowVisible,
             onToggleKeyRow = { onKeyRowVisible(!state.settings.terminalKeyRowVisible) },
+            pcWidthActive = pcWidthView,
+            onTogglePcWidth = { pcWidthView = !pcWidthView },
             searchQuery = searchQuery,
             onSearchQuery = { searchQuery = it },
             showSearch = showSearch,
@@ -3452,7 +3524,16 @@ private fun TerminalScreen(
         // does. That is what makes it a screen rather than a card: the weight is why a full-screen
         // program's own layout - vim's status line at the bottom, top's header at the top - lands where
         // the remote side thinks the window edges are.
-        Box(Modifier.weight(1f).fillMaxWidth()) {
+        Box(
+            Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                // The viewport the free axis of a forced grid is estimated against. Measured on
+                // the box rather than borrowed from the configuration, because the real thing
+                // loses pixels to the inset padding, the key row and the IME, and the estimate
+                // only has to keep the un-floored axis at "what fit before".
+                .onSizeChanged { gridPx = android.util.Size(it.width, it.height) },
+        ) {
             if (showHistory) {
                 // The plain-text view, kept because it is the one that can be selected with the
                 // platform's own text handles and read by a screen reader. Bounded scroll, its own
@@ -3493,6 +3574,16 @@ private fun TerminalScreen(
                     showSoftKeyboard = !showSearch && !showCommandBar,
                     onImeVisibilityChanged = { visible -> imeVisible = visible },
                     modifier = Modifier.fillMaxSize().padding(textInset),
+                    // The width and height floors - and the PC-width view - as one exact grid.
+                    // Null on both axes is the unforced path: the library measures the box and
+                    // the font stays where the user set it.
+                    forcedSize = forcedSize,
+                    // A drag down the viewport's left third becomes PageDown / PageUp, the keys
+                    // a full-screen TUI moves its own selection with. Without this the drag
+                    // lands on scrollback that the alternate screen does not have, and the
+                    // picker on screen simply never moves - the "the list will not scroll"
+                    // report this answers. The rest of the viewport keeps normal scrollback.
+                    onPageGesture = { key -> controller.emulator.dispatchKey(0, key) },
                 )
             }
         }
@@ -4199,6 +4290,9 @@ private fun TerminalTabStrip(
     onPaste: () -> Unit,
     keyRowVisible: Boolean,
     onToggleKeyRow: () -> Unit,
+    /** Whether the session on screen is currently drawn at PC width (132 columns, font auto-fit). */
+    pcWidthActive: Boolean,
+    onTogglePcWidth: () -> Unit,
     searchQuery: String,
     onSearchQuery: (String) -> Unit,
     showSearch: Boolean,
@@ -4338,6 +4432,20 @@ private fun TerminalTabStrip(
                     onClick = {
                         menuOpen = false
                         onToggleKeyRow()
+                    },
+                )
+                // The PC-width view: the grid is told it has 132 columns - the width a desktop
+                // terminal has drawn at since the VT320 - and the library shrinks the font until
+                // all of them fit the phone, so a TUI laid out for a PC (opencode's picker, a
+                // two-pane mail client, `df -h` against a busy host) shows its whole line at
+                // once instead of folding it. A per-session toggle rather than a settings write:
+                // it is a lens over this shell for as long as the user wants it, and the width
+                // setting stays whatever they chose for the next session.
+                DropdownMenuItem(
+                    text = { Text(if (pcWidthActive) "PC-width view: on" else "PC-width view") },
+                    onClick = {
+                        menuOpen = false
+                        onTogglePcWidth()
                     },
                 )
                 DropdownMenuItem(text = { Text("Snippets") }, onClick = {

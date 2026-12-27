@@ -813,18 +813,24 @@ private fun EditorBody(
     // The options sheet's open flag lives in SingleFileEditor, hoisted there so a Failed tab can
     // open the sheet too; the gear here only reports that it was pressed.
 
+    // The text size follows the preference rather than a constant: a phone held at arm's length
+    // and a tablet on a desk read best at different sizes, and the sheet's stepper is where the
+    // choice lives. The line height keeps the 13/19 ratio the constant size implied, so the same
+    // preference scales both without either re-deriving it.
+    val editorFontSize = prefs.fontSizeSp.coerceIn(EditorPrefsCodec.FONT_SIZE_MIN, EditorPrefsCodec.FONT_SIZE_MAX)
+    val editorLineHeight = (editorFontSize * 19f / EditorPrefsCodec.DEFAULT_FONT_SIZE_SP).sp
     val textStyle =
         TextStyle(
             fontFamily = TerminalMonoFontFamily,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            fontSize = editorFontSize.sp,
+            lineHeight = editorLineHeight,
             color = MaterialTheme.colorScheme.onSurface,
         )
     val gutterStyle =
         TextStyle(
             fontFamily = TerminalMonoFontFamily,
-            fontSize = 13.sp,
-            lineHeight = 19.sp,
+            fontSize = editorFontSize.sp,
+            lineHeight = editorLineHeight,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.End,
         )
@@ -1529,6 +1535,47 @@ private fun EditorOptionsDialog(
                     checked = prefs.showLineNumbers,
                     onCheckedChange = { onPrefsChange(prefs.copy(showLineNumbers = it)) },
                 )
+                // Stepped one sp at a time between the codec's own bounds, so the value this row
+                // writes is always one the decoder keeps. The gutter follows the same number: a
+                // text size the margin does not share is a gutter that drifts off the lines it
+                // names.
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Font size", Modifier.weight(1f))
+                    TextButton(
+                        onClick = {
+                            onPrefsChange(
+                                prefs.copy(
+                                    fontSizeSp =
+                                        (prefs.fontSizeSp - 1).coerceIn(
+                                            EditorPrefsCodec.FONT_SIZE_MIN,
+                                            EditorPrefsCodec.FONT_SIZE_MAX,
+                                        ),
+                                ),
+                            )
+                        },
+                        enabled = prefs.fontSizeSp > EditorPrefsCodec.FONT_SIZE_MIN,
+                    ) { Text("−") }
+                    Text(
+                        "${prefs.fontSizeSp} sp",
+                        Modifier.width(44.dp),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    TextButton(
+                        onClick = {
+                            onPrefsChange(
+                                prefs.copy(
+                                    fontSizeSp =
+                                        (prefs.fontSizeSp + 1).coerceIn(
+                                            EditorPrefsCodec.FONT_SIZE_MIN,
+                                            EditorPrefsCodec.FONT_SIZE_MAX,
+                                        ),
+                                ),
+                            )
+                        },
+                        enabled = prefs.fontSizeSp < EditorPrefsCodec.FONT_SIZE_MAX,
+                    ) { Text("+") }
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Tab size", Modifier.weight(1f))
                     TextButton(

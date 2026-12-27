@@ -61,6 +61,7 @@ class EditorPrefsTest {
                 wordWrap = true,
                 showLineNumbers = false,
                 tabSize = 8,
+                fontSizeSp = 18,
                 spacesInsteadOfTabs = true,
                 autoSaveEnabled = false,
                 autoSaveDelayMillis = 5_000L,
@@ -70,19 +71,30 @@ class EditorPrefsTest {
     }
 
     @Test
-    fun `encode writes exactly the seven fields`() {
-        // An eighth field is an eighth thing to keep in sync with every future reader; the
+    fun `encode writes exactly the eight fields`() {
+        // An extra field is an extra thing to keep in sync with every future reader; the
         // set of keys is the format's identity, so it is pinned, not implied by the round trip.
         val keys = JSONObject(EditorPrefsCodec.encode(EditorPrefs())).keys().asSequence().toList()
         assertThat(keys).containsExactly(
             "wordWrap",
             "showLineNumbers",
             "tabSize",
+            "fontSizeSp",
             "spacesInsteadOfTabs",
             "autoSaveEnabled",
             "autoSaveDelayMillis",
             "encoding",
         )
+    }
+
+    @Test
+    fun `a font size out of range clamps into it instead of crashing`() {
+        // The same rule tabSize obeys: a hand-edited or restored-backup number lands on the
+        // nearest size the sheet can produce, never on something the text style cannot draw.
+        val low = EditorPrefsCodec.decode("{\"fontSizeSp\": 4}")
+        assertThat(low.fontSizeSp).isEqualTo(EditorPrefsCodec.FONT_SIZE_MIN)
+        val high = EditorPrefsCodec.decode("{\"fontSizeSp\": 90}")
+        assertThat(high.fontSizeSp).isEqualTo(EditorPrefsCodec.FONT_SIZE_MAX)
     }
 
     @Test
