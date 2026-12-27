@@ -1446,7 +1446,8 @@ private fun EclipseWorkspace(
     val localView = LocalView.current
     BackHandler(enabled = terminalSessionOpen) {
         val imeVisible =
-            WindowInsetsCompat.toWindowInsetsCompat(localView.rootWindowInsets)
+            WindowInsetsCompat
+                .toWindowInsetsCompat(localView.rootWindowInsets)
                 .isVisible(WindowInsetsCompat.Type.ime())
         if (imeVisible) {
             val window = (localView.context as? android.app.Activity)?.window
