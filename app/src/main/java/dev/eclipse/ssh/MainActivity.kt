@@ -3402,7 +3402,11 @@ private fun TerminalScreen(
     val density = LocalDensity.current
     val charCell =
         remember(liveFontSize, density, context) {
-            val paint = android.text.TextPaint(terminalTypeface(context))
+            // The three-argument constructor is the only one that takes a Typeface; flags at
+            // this size change no measurement, so the cheap one-argument form is avoided on
+            // purpose and the face arrives through its own property.
+            val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+            paint.typeface = terminalTypeface(context)
             paint.textSize = with(density) { liveFontSize.sp.toPx() }
             val metrics = paint.fontMetrics
             Pair(paint.measureText("M"), (metrics.descent - metrics.ascent).coerceAtLeast(1f))
