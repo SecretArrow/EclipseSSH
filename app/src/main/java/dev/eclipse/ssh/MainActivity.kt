@@ -1427,7 +1427,39 @@ private fun EclipseWorkspace(
     // Back leaves the shell, not the app. A full-screen terminal has no navigation on screen, so
     // without this the only way out of a session is the gesture that closes the whole app - and the
     // session with it.
-    BackHandler(enabled = terminalSessionOpen) { openSessionId = null }
+    //
+    // But the keyboard comes first. Tapping the terminal raises the soft keyboard, and a Back press
+    // while it is up is aimed at the keyboard, not at the session: every Android surface the user
+    // types into, from the launcher search to a chat app, answers that press by lowering the IME
+    // and nothing else. This handler used to answer it by closing the session, which threw the user
+    // out of a live shell because they dismissed their keyboard - the one press whose meaning nobody
+    // disputes. So the handler reads the IME inset off the view at press time and splits the two
+    // cases: keyboard up, hide it and keep the shell; keyboard down, leave the session as before.
+    // The inset is read inside the callback rather than remembered from composition, because a
+    // remembered flag lags a fast hide-show by one frame and lag means closing a session the user
+    // only wanted to duck out of.
+    //
+    // `runCatching` for the same reason the bar-hiding block below it is wrapped: an OEM window
+    // implementation that refuses an inset call must not take the process down with a live session
+    // behind it. If the hide fails, the keyboard simply stays up and the next Back press tries
+    // again - the session is never lost to a decoration call.
+    val localView = LocalView.current
+    BackHandler(enabled = terminalSessionOpen) {
+        val imeVisible =
+            WindowInsetsCompat.toWindowInsetsCompat(localView.rootWindowInsets)
+                .isVisible(WindowInsetsCompat.Type.ime())
+        if (imeVisible) {
+            val window = (localView.context as? android.app.Activity)?.window
+            val controller = window?.let { WindowCompat.getInsetsController(it, localView) }
+            if (controller != null) {
+                runCatching { controller.hide(WindowInsetsCompat.Type.ime()) }
+            } else {
+                openSessionId = null
+            }
+        } else {
+            openSessionId = null
+        }
+    }
     /**
      * Hides the status bar while the shell is on screen, and puts it back afterwards.
      *
@@ -1449,7 +1481,6 @@ private fun EclipseWorkspace(
      * an OEM window implementation that refuses an inset call must not take the process down with a
      * live session behind it, and the terminal is perfectly usable with the bars still showing.
      */
-    val localView = LocalView.current
     DisposableEffect(terminalImmersive) {
         val window = (localView.context as? android.app.Activity)?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, localView) }
