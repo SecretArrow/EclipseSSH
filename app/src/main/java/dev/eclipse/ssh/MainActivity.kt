@@ -136,10 +136,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -291,10 +291,10 @@ import dev.eclipse.ssh.ui.snippets.SnippetsActivity
 import dev.eclipse.ssh.ui.statusColor
 import dev.eclipse.ssh.ui.terminal.ConnectBotTerminal
 import dev.eclipse.ssh.ui.terminal.KeyBarPrefsCodec
+import dev.eclipse.ssh.ui.terminal.PC_WIDTH_COLUMNS
 import dev.eclipse.ssh.ui.terminal.TerminalKeyRow
 import dev.eclipse.ssh.ui.terminal.TerminalMonoFontFamily
 import dev.eclipse.ssh.ui.terminal.rememberTerminalLatches
-import dev.eclipse.ssh.ui.terminal.PC_WIDTH_COLUMNS
 import dev.eclipse.ssh.ui.terminal.terminalTextInset
 import dev.eclipse.ssh.ui.terminal.toVTermKey
 import dev.eclipse.ssh.ui.terminal.vTermModifiers
