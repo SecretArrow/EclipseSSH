@@ -317,11 +317,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
-import kotlin.math.ceil
-import kotlin.math.min
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
+import kotlin.math.ceil
+import kotlin.math.min
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
@@ -4705,6 +4705,7 @@ private fun TerminalTabStrip(
  * reason to protect the grid would throw away the sentence the row exists for. Both states grow by the
  * same amount, so the guarantee survives.
  */
+
 /** The status row's floor: one line of labelMedium plus its padding, with a little slack. */
 private val TERMINAL_STATUS_ROW_MIN_HEIGHT = 28.dp
 
