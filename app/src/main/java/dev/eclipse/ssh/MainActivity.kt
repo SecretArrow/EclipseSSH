@@ -142,6 +142,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -296,6 +297,7 @@ import dev.eclipse.ssh.ui.terminal.TerminalKeyRow
 import dev.eclipse.ssh.ui.terminal.TerminalMonoFontFamily
 import dev.eclipse.ssh.ui.terminal.rememberTerminalLatches
 import dev.eclipse.ssh.ui.terminal.terminalTextInset
+import dev.eclipse.ssh.ui.terminal.terminalTypeface
 import dev.eclipse.ssh.ui.terminal.toVTermKey
 import dev.eclipse.ssh.ui.terminal.vTermModifiers
 import dev.eclipse.ssh.ui.transfers.TransferActionsActivity
