@@ -132,7 +132,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -295,7 +299,11 @@ import dev.eclipse.ssh.ui.terminal.KeyBarPrefsCodec
 import dev.eclipse.ssh.ui.terminal.PC_WIDTH_COLUMNS
 import dev.eclipse.ssh.ui.terminal.TerminalKeyRow
 import dev.eclipse.ssh.ui.terminal.TerminalMonoFontFamily
+import dev.eclipse.ssh.ui.terminal.findForcedFontSize
+import dev.eclipse.ssh.ui.terminal.forcedGridPixels
 import dev.eclipse.ssh.ui.terminal.rememberTerminalLatches
+import dev.eclipse.ssh.ui.terminal.terminalCellHeight
+import dev.eclipse.ssh.ui.terminal.terminalCellWidth
 import dev.eclipse.ssh.ui.terminal.terminalTextInset
 import dev.eclipse.ssh.ui.terminal.terminalTypeface
 import dev.eclipse.ssh.ui.terminal.toVTermKey
@@ -309,6 +317,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.time.Instant
+import kotlin.math.ceil
+import kotlin.math.min
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import javax.inject.Inject
@@ -3388,66 +3398,76 @@ private fun TerminalScreen(
      */
     var pcWidthView by rememberSaveable(activeTab.id) { mutableStateOf(false) }
 
-    /**
-     * The character cell at the session's font size - the app's own copy of the measurement
-     * the library makes (an "M" for the width, ascent plus descent for the height).
-     *
-     * [forcedSize] has to name both axes, but the settings floor only one of them; the other
-     * still has to be told what *would* have fitted, and that estimate is what this cell is
-     * for. Measured against the box below rather than trusted from it, because the library
-     * snaps its cell to whole pixels and a fractional height drifts a row every few dozen -
-     * and an estimate that lands a row either side of the truth costs nothing: the library
-     * only uses the free axis to keep it at "roughly what fit before".
-     */
     val density = LocalDensity.current
-    val charCell =
-        remember(liveFontSize, density, context) {
-            // The three-argument constructor is the only one that takes a Typeface; flags at
-            // this size change no measurement, so the cheap one-argument form is avoided on
-            // purpose and the face arrives through its own property.
-            val paint = android.text.TextPaint(android.graphics.Paint.ANTI_ALIAS_FLAG)
-            paint.typeface = terminalTypeface(context)
-            paint.textSize = with(density) { liveFontSize.sp.toPx() }
-            val metrics = paint.fontMetrics
-            Pair(paint.measureText("M"), (metrics.descent - metrics.ascent).coerceAtLeast(1f))
-        }
+    val terminalFace = remember(context) { terminalTypeface(context) }
 
-    /** The box the terminal draws in, in pixels - the viewport the free axis is estimated against. */
+    /**
+     * The box the terminal draws in, in pixels, measured *after* the inset padding: these are
+     * the very pixels the library measures (its own onSizeChanged sits one padding deeper than
+     * the outer box), so the fill math below answers against the same viewport the library
+     * does instead of an estimate a couple of padding-widths larger.
+     */
     var gridPx by remember { mutableStateOf(android.util.Size(0, 0)) }
 
     /**
-     * The exact grid the library is told to draw, or null to let it measure the box itself.
+     * The exact grid the library is told to draw, with the pixel rect it will occupy - or null
+     * to let the library measure the box itself (no floor set, or the box not measured yet).
      *
      * A width or height floor in the settings used to change nothing: the value reached the
      * settings screen, the subtitles promised "at least N columns", and the grid ignored both -
      * the renderer measures its box and reports whatever fits, so the server was told the box
      * and the floor was a number in a store. This is the wiring: a floor on either axis turns
-     * into a forced grid whose free axis keeps its natural size, and the library then resizes
-     * the pty to exactly this and shrinks the font until it fits the viewport. Off on both
-     * axes means the old behaviour - the box, the font the user chose, nothing forced.
+     * into a forced grid, and the library resizes the pty to exactly this and shrinks the font
+     * until it fits the viewport.
+     *
+     * The free axis is *filled* rather than estimated: at the font the pinned axis dictates
+     * there is room for a different number of rows than the session font suggested, and taking
+     * them is what puts the grid flush against every edge - the difference between a terminal
+     * that ends where the box ends and one that floats a couple of rows short of it. When the
+     * user pinned both axes, both stay as pinned and the rect below reports what is left.
      */
-    val forcedSize: Pair<Int, Int>? =
-        remember(pcWidthView, state.settings.terminalMinColumns, state.settings.terminalRows, charCell, gridPx) {
+    val forcedGrid: Pair<Pair<Int, Int>, Pair<Float, Float>?>? =
+        remember(pcWidthView, state.settings.terminalMinColumns, state.settings.terminalRows, gridPx, terminalFace, density) {
             val colsFloor = maxOf(state.settings.terminalMinColumns, if (pcWidthView) PC_WIDTH_COLUMNS else 0)
             val rowsFloor = state.settings.terminalRows
-            if (colsFloor <= 0 && rowsFloor <= 0) {
+            if ((colsFloor <= 0 && rowsFloor <= 0) || gridPx.width <= 0 || gridPx.height <= 0) {
                 null
             } else {
-                val naturalCols =
-                    if (gridPx.width > 0 && charCell.first > 0f) {
-                        (gridPx.width / charCell.first).toInt().coerceAtLeast(1)
-                    } else {
-                        80
+                val availW = gridPx.width.toFloat()
+                val availH = gridPx.height.toFloat()
+                val px = density.density
+                val (rows, cols) =
+                    when {
+                        colsFloor > 0 && rowsFloor > 0 -> rowsFloor to colsFloor
+                        // Width pinned: fit the font to the width, then take every row that
+                        // fits at that font - rounded up, so the height constraint binds a
+                        // hair tighter than the width and the grid lands flush top and bottom.
+                        colsFloor > 0 -> {
+                            val fit = findForcedFontSize(terminalFace, px, 1, colsFloor, availW, availH)
+                            ceil(availH / terminalCellHeight(terminalFace, px, fit))
+                                .toInt()
+                                .coerceAtLeast(1) to colsFloor
+                        }
+                        // Height pinned, the mirror image: every column the height-bound font
+                        // leaves room for.
+                        else -> {
+                            val fit = findForcedFontSize(terminalFace, px, rowsFloor, 1, availW, availH)
+                            rowsFloor to
+                                ceil(availW / terminalCellWidth(terminalFace, px, fit))
+                                    .toInt()
+                                    .coerceAtLeast(1)
+                        }
                     }
-                val naturalRows =
-                    if (gridPx.height > 0 && charCell.second > 0f) {
-                        (gridPx.height / charCell.second).toInt().coerceAtLeast(1)
-                    } else {
-                        24
-                    }
-                (if (rowsFloor > 0) rowsFloor else naturalRows) to (if (colsFloor > 0) colsFloor else naturalCols)
+                // The rect the library will draw this grid at - its own font search, rerun
+                // here. The cover overlay paints the terminal's background over the frame the
+                // library draws around a forced grid, and needs this rect to find the frame.
+                val font = findForcedFontSize(terminalFace, px, rows, cols, availW, availH)
+                val (gridW, gridH) = forcedGridPixels(terminalFace, px, font, rows, cols)
+                (rows to cols) to (gridW to gridH)
             }
         }
+    val forcedSize: Pair<Int, Int>? = forcedGrid?.first
+    val forcedGridPx: Pair<Float, Float>? = forcedGrid?.second
 
     /**
      * The IME's own answer about whether it is up, straight from the terminal's
@@ -3530,67 +3550,115 @@ private fun TerminalScreen(
         // does. That is what makes it a screen rather than a card: the weight is why a full-screen
         // program's own layout - vim's status line at the bottom, top's header at the top - lands where
         // the remote side thinks the window edges are.
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                // The viewport the free axis of a forced grid is estimated against. Measured on
-                // the box rather than borrowed from the configuration, because the real thing
-                // loses pixels to the inset padding, the key row and the IME, and the estimate
-                // only has to keep the un-floored axis at "what fit before".
-                .onSizeChanged { gridPx = android.util.Size(it.width, it.height) },
-        ) {
-            if (showHistory) {
-                // The plain-text view, kept because it is the one that can be selected with the
-                // platform's own text handles and read by a screen reader. Bounded scroll, its own
-                // state, and no relation to the pty - it is a transcript, not a terminal.
-                SelectionContainer {
-                    Text(
-                        terminalText.ifBlank { "Waiting for remote shell…" },
-                        color = termFg,
-                        fontFamily = FontFamily.Monospace,
-                        fontSize = liveFontSize.sp,
-                        modifier =
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            Box(
+                Modifier
+                    .fillMaxSize()
+                    // The inset keeps the grid off the screen edges - sides and bottom, where a
+                    // thumb rests. The top is deliberately free: the status row above already
+                    // separates the grid from the chrome, and an inset there was a whole row of
+                    // pty paid for a margin nobody asked for.
+                    .padding(start = textInset, end = textInset, bottom = textInset)
+                    // The viewport the fill math answers against, measured *after* the inset:
+                    // these are the very pixels the library's own onSizeChanged reports, one
+                    // padding deeper in the same chain.
+                    .onSizeChanged { gridPx = android.util.Size(it.width, it.height) },
+            ) {
+                if (showHistory) {
+                    // The plain-text view, kept because it is the one that can be selected with the
+                    // platform's own text handles and read by a screen reader. Bounded scroll, its own
+                    // state, and no relation to the pty - it is a transcript, not a terminal.
+                    SelectionContainer {
+                        Text(
+                            terminalText.ifBlank { "Waiting for remote shell…" },
+                            color = termFg,
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = liveFontSize.sp,
+                            modifier =
+                                Modifier
+                                    .fillMaxSize()
+                                    .verticalScroll(rememberScrollState())
+                                    // The same gap as the live grid, so switching between the two does not
+                                    // move the text.
+                                    .padding(start = textInset, end = textInset, bottom = textInset),
+                        )
+                    }
+                } else if (controller != null) {
+                    // The ConnectBot termlib renderer: the library's own Terminal() composable drawing
+                    // this session's emulator. Rendering, keyboard, IME, selection, scrollback and
+                    // pinch-zoom are the library's; the colours, font and sticky modifiers are the app's.
+                    // A null controller (no session terminal yet — the tab is still connecting or the
+                    // session was never opened) leaves the box on the theme background rather than
+                    // drawing a grid nobody is feeding.
+                    ConnectBotTerminal(
+                        controller = controller,
+                        background = termBg,
+                        foreground = termFg,
+                        fontSizeSp = liveFontSize,
+                        latches = latches,
+                        onPasteRequest = { onPaste(activeTab.id) },
+                        onHyperlinkClick = { target -> hyperlinkTarget = target },
+                        // The transcript and its siblings own the keyboard while they are open; the
+                        // terminal takes it back when they close.
+                        keyboardEnabled = !showSearch && !showCommandBar,
+                        showSoftKeyboard = !showSearch && !showCommandBar,
+                        onImeVisibilityChanged = { visible -> imeVisible = visible },
+                        // The inset lives on the box above, so what is measured and what is drawn
+                        // are the same rect and the forced grid can be filled against it exactly.
+                        modifier = Modifier.fillMaxSize(),
+                        // The width and height floors - and the PC-width view - as one exact grid.
+                        // Null on both axes is the unforced path: the library measures the box and
+                        // the font stays where the user set it.
+                        forcedSize = forcedSize,
+                        // A drag down the viewport's left third becomes PageDown / PageUp, the keys
+                        // a full-screen TUI moves its own selection with. Without this the drag
+                        // lands on scrollback that the alternate screen does not have, and the
+                        // picker on screen simply never moves - the "the list will not scroll"
+                        // report this answers. The rest of the viewport keeps normal scrollback.
+                        onPageGesture = { key -> controller.emulator.dispatchKey(0, key) },
+                    )
+                    // The frame-hider. termlib draws a green border around every forced grid -
+                    // hard-coded, in every version it ships, with no parameter to turn it off -
+                    // and the grid is drawn top-start inside this box, so the frame is either
+                    // hugging these very edges (the common case: the fill math makes the grid
+                    // flush) or sitting on the grid rect a few pixels short of them. Both are
+                    // painted over here in the terminal's own background: the edges, because a
+                    // flush grid's frame is exactly there; the computed grid rect, because a
+                    // both-axes-pinned or font-clamped grid falls short and its frame floats.
+                    // Suspended while a pinch is live, exactly as the library suspends the frame
+                    // itself - the grid scales under the fingers and a fixed cover would clip it.
+                    if (forcedSize != null && forcedGridPx != null && pinchSize == null) {
+                        val (gridW, gridH) = forcedGridPx
+                        Spacer(
                             Modifier
                                 .fillMaxSize()
-                                .verticalScroll(rememberScrollState())
-                                // The same gap as the live grid, so switching between the two does not
-                                // move the text.
-                                .padding(textInset),
-                    )
+                                .drawBehind {
+                                    val stroke = 3.dp.toPx()
+                                    val inset = stroke / 2f
+                                    // The viewport edges - where a flush grid's frame sits.
+                                    drawRect(
+                                        color = termBg,
+                                        topLeft = Offset(inset, inset),
+                                        size = Size(size.width - stroke, size.height - stroke),
+                                        style = Stroke(width = stroke),
+                                    )
+                                    // The grid rect, when it falls short of the viewport.
+                                    if (gridW < size.width || gridH < size.height) {
+                                        drawRect(
+                                            color = termBg,
+                                            topLeft = Offset(inset, inset),
+                                            size =
+                                                Size(
+                                                    (min(gridW, size.width) - stroke).coerceAtLeast(0f),
+                                                    (min(gridH, size.height) - stroke).coerceAtLeast(0f),
+                                                ),
+                                            style = Stroke(width = stroke),
+                                        )
+                                    }
+                                },
+                        )
+                    }
                 }
-            } else if (controller != null) {
-                // The ConnectBot termlib renderer: the library's own Terminal() composable drawing
-                // this session's emulator. Rendering, keyboard, IME, selection, scrollback and
-                // pinch-zoom are the library's; the colours, font and sticky modifiers are the app's.
-                // A null controller (no session terminal yet — the tab is still connecting or the
-                // session was never opened) leaves the box on the theme background rather than
-                // drawing a grid nobody is feeding.
-                ConnectBotTerminal(
-                    controller = controller,
-                    background = termBg,
-                    foreground = termFg,
-                    fontSizeSp = liveFontSize,
-                    latches = latches,
-                    onPasteRequest = { onPaste(activeTab.id) },
-                    onHyperlinkClick = { target -> hyperlinkTarget = target },
-                    // The transcript and its siblings own the keyboard while they are open; the
-                    // terminal takes it back when they close.
-                    keyboardEnabled = !showSearch && !showCommandBar,
-                    showSoftKeyboard = !showSearch && !showCommandBar,
-                    onImeVisibilityChanged = { visible -> imeVisible = visible },
-                    modifier = Modifier.fillMaxSize().padding(textInset),
-                    // The width and height floors - and the PC-width view - as one exact grid.
-                    // Null on both axes is the unforced path: the library measures the box and
-                    // the font stays where the user set it.
-                    forcedSize = forcedSize,
-                    // A drag down the viewport's left third becomes PageDown / PageUp, the keys
-                    // a full-screen TUI moves its own selection with. Without this the drag
-                    // lands on scrollback that the alternate screen does not have, and the
-                    // picker on screen simply never moves - the "the list will not scroll"
-                    // report this answers. The rest of the viewport keeps normal scrollback.
-                    onPageGesture = { key -> controller.emulator.dispatchKey(0, key) },
-                )
             }
         }
         // Offered rather than followed: the tap opens this, and nothing leaves the app until the reader
@@ -4486,18 +4554,17 @@ private fun TerminalTabStrip(
     // The session's own state, on one line. A full-screen terminal has no card header to carry it, and
     // it is the only thing that distinguishes a shell waiting for input from a session that dropped.
     //
-    // Its height is reserved rather than fitted, and that is not a cosmetic choice: this row sits
-    // directly above the terminal, and the terminal takes what is left, so every dp this row gains is a
-    // row of pty the shell loses. Fitted, it grew the moment a session dropped - a second line for the
-    // reason, a Why? button that exists only while there is something to explain - and the consequences
-    // ran all the way to the far end. The grid shrank by two rows mid-outage, the composable dutifully
-    // reported the smaller viewport, [MainViewModel.resizeTerminal] remembered it as the size the user
-    // was working at, and the reconnected pty was opened at a geometry that had existed only while the
-    // banner was up - then resized again the moment it cleared. A reconnected `top` came back drawn for
-    // a window that had already stopped existing, and every recovery cost two spurious window-changes.
+    // This row's height used to be reserved for its tallest form - two lines of diagnostic - and the
+    // reservation cost a real quantity: it sits directly above the terminal, the terminal takes what is
+    // left, and on a phone the slack between one line and two was a couple of rows of pty the shell
+    // never got back. The user read that gap as dead space between "Connected" and their output, and
+    // they were right: it was.
     //
-    // Reserved for its tallest form, the terminal's geometry changes only when the user's viewport
-    // does: a rotation, the keyboard opening, a zoom. A session ending is not one of those.
+    // The reservation now covers one line plus a little slack, so the connected state is exactly as
+    // tall as it looks, and the row grows the ~8 dp a second diagnostic line needs only when a session
+    // has actually dropped. The cost is the one the old comment was written against: the grid changes
+    // size when the banner appears and again when it clears - two window-changes on a session that is
+    // already over, against two whole rows of pty on every healthy screen, every session. The rows win.
     Row(
         // Padding first, so the reserved height belongs to the content and the insets are a constant on
         // top of it. The other order would let a two-line reason add the padding twice.
@@ -4638,7 +4705,8 @@ private fun TerminalTabStrip(
  * reason to protect the grid would throw away the sentence the row exists for. Both states grow by the
  * same amount, so the guarantee survives.
  */
-private val TERMINAL_STATUS_ROW_MIN_HEIGHT = 48.dp
+/** The status row's floor: one line of labelMedium plus its padding, with a little slack. */
+private val TERMINAL_STATUS_ROW_MIN_HEIGHT = 28.dp
 
 /**
  * [base] leaned [fraction] towards [toward]: the colour a terminal-derived chrome element uses when
