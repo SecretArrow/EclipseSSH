@@ -265,10 +265,14 @@ abstract class ChoiceDestinationActivity : SettingsDestinationActivity() {
                                         singleLine = true,
                                         isError = text.isNotEmpty() && !valid,
                                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                        trailingContent = {
-                                            if (parsed != null && parsed in range) {
-                                                Text(optionLabel(parsed))
-                                            }
+                                        supportingText = {
+                                            Text(
+                                                when {
+                                                    parsed == null -> "A number between ${range.first} and ${range.last}"
+                                                    parsed in range -> optionLabel(parsed)
+                                                    else -> "Between ${range.first} and ${range.last}"
+                                                },
+                                            )
                                         },
                                     )
                                 }
