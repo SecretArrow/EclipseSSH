@@ -74,8 +74,8 @@ import dev.eclipse.ssh.rdp.RdpFrame
 import dev.eclipse.ssh.rdp.RdpTunnel
 import dev.eclipse.ssh.rdp.RdpTunnelState
 import dev.eclipse.ssh.security.SecureClipboard
-import dev.eclipse.ssh.ui.DarkSurfaceSystemBars
 import dev.eclipse.ssh.ssh.PortForwardingManager
+import dev.eclipse.ssh.ui.DarkSurfaceSystemBars
 import dev.eclipse.ssh.vnc.VncFrame
 import dev.eclipse.ssh.vnc.VncTunnel
 import dev.eclipse.ssh.vnc.VncTunnelState
