@@ -6,8 +6,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
@@ -110,6 +112,52 @@ fun EclipseTheme(
         typography = EclipseTypography,
         content = content,
     )
+}
+
+/**
+ * Forces light (white) system-bar icons for as long as the calling screen is composed, and hands
+ * the choice back to the theme the moment it leaves.
+ *
+ * Most screens paint the theme's own background behind the bars, so [EclipseTheme]'s
+ * theme-following icons are the right ones for them. The terminal is the exception: its shell
+ * colour reaches under the status and navigation bars whatever the theme says - and under the
+ * light theme that is a near-black surface with the theme's dark icons on it, where the battery,
+ * clock and notification glyphs simply vanish. A screen that paints its own dark surface behind
+ * the bars calls this to say so: white glyphs over the shell colour, on any theme.
+ *
+ * A [androidx.compose.runtime.DisposableEffect] rather than a SideEffect, because the override
+ * has to be undone. The theme's own effect only runs when the theme recomposes, and navigating
+ * away is not that - a one-way override would leak white icons onto a light surface one screen
+ * later. Disposal restores what the theme currently wants, read through
+ * [androidx.compose.runtime.rememberUpdatedState] so a theme flipped while this screen is open
+ * restores the new value rather than the one from when it opened; the effect is keyed on that
+ * value too, so the flip re-asserts the override after the theme's SideEffect has run in the
+ * same frame. Guarded exactly as [EclipseTheme] guards its own effect.
+ */
+@Composable
+fun DarkSurfaceSystemBars() {
+    val view = LocalView.current
+    val themeLightIcons = !isDarkScheme
+    val restoreTo = rememberUpdatedState(themeLightIcons)
+    DisposableEffect(view, themeLightIcons) {
+        val window = (view.context as? android.app.Activity)?.window
+        if (window != null) {
+            runCatching {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = false
+                controller.isAppearanceLightNavigationBars = false
+            }
+        }
+        onDispose {
+            if (window != null) {
+                runCatching {
+                    val controller = WindowCompat.getInsetsController(window, view)
+                    controller.isAppearanceLightStatusBars = restoreTo.value
+                    controller.isAppearanceLightNavigationBars = restoreTo.value
+                }
+            }
+        }
+    }
 }
 
 /**
