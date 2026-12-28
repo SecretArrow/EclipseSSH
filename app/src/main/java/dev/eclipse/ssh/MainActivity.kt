@@ -222,6 +222,7 @@ import dev.eclipse.ssh.ssh.RemoteFile
 import dev.eclipse.ssh.ssh.SshKeyProbe
 import dev.eclipse.ssh.ssh.probeSshKey
 import dev.eclipse.ssh.ssh.symbolicPermissions
+import dev.eclipse.ssh.ui.DarkSurfaceSystemBars
 import dev.eclipse.ssh.ui.EclipseSuccess
 import dev.eclipse.ssh.ui.EclipseTheme
 import dev.eclipse.ssh.ui.EclipseWarning
@@ -3338,6 +3339,12 @@ private fun TerminalScreen(
      * terminal takes it back when the user taps the grid again.
      */
     var imeVisible by remember { mutableStateOf(false) }
+
+    // The bars' icons follow the theme on every other screen, but this one paints its own dark
+    // shell colour behind the bars whatever the theme is - under the light theme that left dark
+    // glyphs on a near-black surface, invisible. White over the shell colour while this screen is
+    // up; the theme's own choice handed back the moment it leaves.
+    DarkSurfaceSystemBars()
 
     // Painted to the edges of the screen, laid out inside them.
     //

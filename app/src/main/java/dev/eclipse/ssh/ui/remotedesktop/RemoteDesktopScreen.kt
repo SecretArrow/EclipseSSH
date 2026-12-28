@@ -74,6 +74,7 @@ import dev.eclipse.ssh.rdp.RdpFrame
 import dev.eclipse.ssh.rdp.RdpTunnel
 import dev.eclipse.ssh.rdp.RdpTunnelState
 import dev.eclipse.ssh.security.SecureClipboard
+import dev.eclipse.ssh.ui.DarkSurfaceSystemBars
 import dev.eclipse.ssh.ssh.PortForwardingManager
 import dev.eclipse.ssh.vnc.VncFrame
 import dev.eclipse.ssh.vnc.VncTunnel
@@ -559,6 +560,11 @@ private fun ViewerShell(
             }
         }
     }
+
+    // The viewer paints black to the edges - the desktop itself, and the space behind the status
+    // and navigation bars whatever the theme is. White bar glyphs over it while this screen is up;
+    // the theme's choice handed back when it leaves.
+    DarkSurfaceSystemBars()
 
     // Auto-hide, armed only once there is a desktop to use without a toolbar in the way.
     LaunchedEffect(interaction, state, toolbarVisible) {
